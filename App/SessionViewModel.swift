@@ -215,8 +215,55 @@ final class SessionViewModel: ObservableObject {
 
     func syncAllToCloud() {
         let sessions = database.sessions
+        guard !sessions.isEmpty else {
+            demoFeedback = "No local sessions to sync."
+            return
+        }
+        demoFeedback = "Syncing \(sessions.count) session(s) to Supabase..."
         Task {
-            await SupabaseManager.shared.syncAll(sessions: sessions)
+            var successCount = 0
+            var lastError = ""
+            for session in sessions {
+                let result = await SupabaseManager.shared.syncSession(session)
+                switch result {
+                case .success:
+                    successCount += 1
+                case .failure(let error):
+                    lastError = String(describing: error)
+                }
+            }
+            if lastError.isEmpty {
+                demoFeedback = "Synced \(successCount) session(s) to Supabase!"
+            } else {
+                demoFeedback = "Sync error (\(successCount)/\(sessions.count)): \(lastError)"
+            }
+        }
+    }
+
+    func fetchFromCloud() {
+        demoFeedback = "Fetching from Supabase..."
+        Task {
+            let result = await SupabaseManager.shared.fetchSessions()
+            switch result {
+            case .success(let cloudSessions):
+                if cloudSessions.isEmpty {
+                    demoFeedback = "Connected, but 0 sessions found in Supabase."
+                } else {
+                    if let runtime {
+                        try? runtime.mutate { db in
+                            for s in cloudSessions {
+                                if !db.sessions.contains(where: { $0.id == s.id }) {
+                                    db.sessions.append(s)
+                                }
+                            }
+                        }
+                        database = (try? runtime.store.read()) ?? database
+                    }
+                    demoFeedback = "Loaded \(cloudSessions.count) session(s) from Supabase!"
+                }
+            case .failure(let error):
+                demoFeedback = "Fetch error: \(String(describing: error))"
+            }
         }
     }
 

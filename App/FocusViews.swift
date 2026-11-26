@@ -66,7 +66,7 @@ private struct HomeView: View {
                         }
                     }
                 }
-                Section("Data export") {
+                Section("Data export & Cloud") {
                     SessionCSVExportLink(
                         title: "Export All Test Data (CSV)",
                         filename: "FocusSignal-Test-Data.csv",
@@ -75,6 +75,14 @@ private struct HomeView: View {
                     )
                     Button("Sync All Sessions to Supabase") {
                         model.syncAllToCloud()
+                    }
+                    Button("Fetch Sessions from Supabase") {
+                        model.fetchFromCloud()
+                    }
+                    if !model.demoFeedback.isEmpty {
+                        Text(model.demoFeedback)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
