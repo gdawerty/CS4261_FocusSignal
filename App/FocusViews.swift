@@ -34,7 +34,6 @@ struct FocusRootView: View {
 private struct HomeView: View {
     @ObservedObject var model: SessionViewModel
     @State private var showingSetup = false
-    @State private var deleting = false
 
     var body: some View {
         List {
@@ -49,55 +48,156 @@ private struct HomeView: View {
                         .accessibilityIdentifier("setupSession").disabled(!model.isReady)
                 }.padding(.vertical, 12)
             }
-            Section("Your data") {
-                Label("Stored only on this device", systemImage: "lock.shield")
-                Text("No account, analytics, or cloud sync. Up to 50 sessions are retained; app-selection tokens are removed when a session ends.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if !model.database.sessions.isEmpty {
-                Section("Recent sessions") {
-                    ForEach(model.database.sessions.reversed()) { session in
+            Section("Recent sessions") {
+                if model.database.sessions.isEmpty {
+                    Text("No focus sessions recorded yet.").foregroundStyle(.secondary).font(.subheadline)
+                } else {
+                    ForEach(model.database.sessions.suffix(3).reversed()) { session in
                         Button { model.presentedResultsID = session.id } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(session.title).foregroundStyle(.primary)
+                                HStack {
+                                    Text(session.title).foregroundStyle(.primary).font(.headline)
+                                    Spacer()
+                                    Text(session.status == .completed ? "Completed" : session.status == .cancelled ? "Cancelled" : "Active")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(session.status == .completed ? .green : .secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color(.systemGray6))
+                                        .clipShape(Capsule())
+                                }
                                 Text("\(session.startedAt.formatted(date: .abbreviated, time: .shortened)) · \(session.mode == .simulated ? "Demo" : session.mode == .shortcuts ? "Shortcuts · \(session.experimentCondition?.title ?? "Legacy")" : "Device")")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
-                Section("Data export & Cloud") {
-                    SessionCSVExportLink(
-                        title: "Export All Test Data (CSV)",
-                        filename: "FocusSignal-Test-Data.csv",
-                        csv: model.exportCSV(),
-                        accessibilityIdentifier: "export.allSessions"
+                NavigationLink {
+                    AllSessionsView(model: model)
+                } label: {
+                    Label(
+                        model.database.sessions.isEmpty
+                            ? "View All Past Sessions"
+                            : "View All Past Sessions (\(model.database.sessions.count))",
+                        systemImage: "clock.arrow.circlepath"
                     )
-                    Button("Sync All Sessions to Supabase") {
-                        model.syncAllToCloud()
-                    }
-                    Button("Fetch Sessions from Supabase") {
-                        model.fetchFromCloud()
-                    }
-                    if !model.demoFeedback.isEmpty {
-                        Text(model.demoFeedback)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
+                    .foregroundStyle(.indigo)
                 }
             }
-            Section {
-                Button("Delete All Local Data", role: .destructive) { deleting = true }
-                    .accessibilityIdentifier("deleteAllData")
+            Section("Data export & Cloud") {
+                SessionCSVExportLink(
+                    title: "Export All Test Data (CSV)",
+                    filename: "FocusSignal-Test-Data.csv",
+                    csv: model.exportCSV(),
+                    accessibilityIdentifier: "export.allSessions"
+                )
+                Button("Sync All Sessions to Supabase") {
+                    model.syncAllToCloud()
+                }
+                Button("Fetch Sessions from Supabase") {
+                    model.fetchFromCloud()
+                }
+                if !model.demoFeedback.isEmpty {
+                    Text(model.demoFeedback)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle("FocusSignal")
         .sheet(isPresented: $showingSetup) {
             NavigationStack { FocusSetupView(model: model) }
         }
-        .confirmationDialog("Delete all sessions and ratings?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete All Data", role: .destructive) { model.deleteAll() }
-        } message: { Text("This cannot be undone. Any FocusSignal restrictions will be removed.") }
+    }
+}
+
+private struct AllSessionsView: View {
+    @ObservedObject var model: SessionViewModel
+    @State private var searchText = ""
+
+    private var filteredSessions: [FocusSession] {
+        let all = model.database.sessions.reversed()
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Array(all)
+        }
+        return all.filter {
+            $0.title.localizedCaseInsensitiveContains(searchText) ||
+            ($0.participantCode?.localizedCaseInsensitiveContains(searchText) == true) ||
+            $0.mode.rawValue.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    var body: some View {
+        List {
+            if filteredSessions.isEmpty {
+                ContentUnavailableView(
+                    searchText.isEmpty ? "No Sessions Recorded" : "No Matching Sessions",
+                    systemImage: "clock.badge.questionmark",
+                    description: Text(searchText.isEmpty ? "Complete a focus session or fetch your past sessions from Supabase." : "Try adjusting your search query.")
+                )
+            } else {
+                ForEach(filteredSessions) { session in
+                    Button {
+                        model.presentedResultsID = session.id
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(session.title)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text(session.status == .completed ? "Completed" : session.status == .cancelled ? "Cancelled" : "Active")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(session.status == .completed ? .green : .secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color(.systemGray6))
+                                    .clipShape(Capsule())
+                            }
+                            HStack {
+                                Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+                                Text("·")
+                                Text(session.mode == .simulated ? "Demo" : session.mode == .shortcuts ? "Shortcuts" : "Device")
+                                if let condition = session.experimentCondition {
+                                    Text("(\(condition.title))")
+                                }
+                                if let code = session.participantCode {
+                                    Text("· ID: \(code)")
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                            HStack(spacing: 12) {
+                                Label("\(session.triggers.count) interventions", systemImage: "hand.raised")
+                                Label("\(session.decisions.count) decisions", systemImage: "arrow.triangle.branch")
+                                if let ratings = session.ratings {
+                                    Label("★ \(ratings.usefulness)/5", systemImage: "star.fill")
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+        }
+        .searchable(text: $searchText, prompt: "Search by title or participant code")
+        .navigationTitle("All Past Sessions")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    model.fetchFromCloud()
+                } label: {
+                    Label("Refresh from Cloud", systemImage: "arrow.clockwise")
+                }
+            }
+        }
+        .refreshable {
+            model.fetchFromCloud()
+        }
     }
 }
 
