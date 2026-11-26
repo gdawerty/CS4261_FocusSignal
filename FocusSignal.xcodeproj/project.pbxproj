@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		578CB95E30B8BD2300A18FC6 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 578CB95D30B8BD2300A18FC6 /* Supabase */; };
 		F0C050000000000000000028 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0C050000000000000000018 /* SwiftUI.framework */; };
 		F0C050000000000000000029 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0C050000000000000000019 /* UIKit.framework */; };
 		F0C05000000000000000002A /* FamilyControls.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0C05000000000000000001A /* FamilyControls.framework */; };
@@ -152,6 +153,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				578CB95E30B8BD2300A18FC6 /* Supabase in Frameworks */,
 				F0C050000000000000000028 /* SwiftUI.framework in Frameworks */,
 				F0C050000000000000000029 /* UIKit.framework in Frameworks */,
 				F0C05000000000000000002A /* FamilyControls.framework in Frameworks */,
@@ -310,6 +312,7 @@
 			name = FocusSignal;
 			packageProductDependencies = (
 				F0C05000000000000000002D /* FocusSignalCore */,
+				578CB95D30B8BD2300A18FC6 /* Supabase */,
 			);
 			productName = FocusSignal;
 			productReference = F0C05000000000000000001F /* FocusSignal.app */;
@@ -512,6 +515,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				F0C050000000000000000017 /* XCLocalSwiftPackageReference "." */,
+				578CB95C30B8BD2300A18FC6 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F0C050000000000000000003 /* Products */;
@@ -1015,7 +1019,25 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		578CB95C30B8BD2300A18FC6 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/supabase/supabase-swift.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.5.1;
+			};
+			traits = (
+			);
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		578CB95D30B8BD2300A18FC6 /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 578CB95C30B8BD2300A18FC6 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
+		};
 		F0C05000000000000000002D /* FocusSignalCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = F0C050000000000000000017 /* XCLocalSwiftPackageReference "." */;

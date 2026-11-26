@@ -192,6 +192,11 @@ final class SessionViewModel: ObservableObject {
             try runtime.end(id, status: cancelled ? .cancelled : .completed)
             database = try runtime.store.read()
             presentedResultsID = id
+            if let finishedSession = database.sessions.first(where: { $0.id == id }) {
+                Task {
+                    await SupabaseManager.shared.syncSession(finishedSession)
+                }
+            }
         }
     }
 
@@ -200,6 +205,18 @@ final class SessionViewModel: ObservableObject {
         perform {
             try runtime.mutate { try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance) }
             database = try runtime.store.read()
+            if let ratedSession = database.sessions.first(where: { $0.id == sessionID }) {
+                Task {
+                    await SupabaseManager.shared.syncSession(ratedSession)
+                }
+            }
+        }
+    }
+
+    func syncAllToCloud() {
+        let sessions = database.sessions
+        Task {
+            await SupabaseManager.shared.syncAll(sessions: sessions)
         }
     }
 

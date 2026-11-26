@@ -73,6 +73,9 @@ private struct HomeView: View {
                         csv: model.exportCSV(),
                         accessibilityIdentifier: "export.allSessions"
                     )
+                    Button("Sync All Sessions to Supabase") {
+                        model.syncAllToCloud()
+                    }
                 }
             }
             Section {
