@@ -37,6 +37,7 @@ final class SessionViewModel: ObservableObject {
             try runtime.reconcile()
             database = try runtime.store.read()
         } catch { errorMessage = error.localizedDescription }
+        fetchFromCloud()
     }
 
     func refresh(force: Bool = false) {
@@ -65,14 +66,20 @@ final class SessionViewModel: ObservableObject {
                experimentCondition: ExperimentCondition? = nil, participantCode: String? = nil,
                selection: FamilyActivitySelection, demoAppIDs: Set<String>) -> Bool {
         guard let runtime else { return false }
-        return perform {
+        let succeeded = perform {
             try runtime.start(title: title, mode: mode, configuration: configuration,
                               experimentCondition: experimentCondition, participantCode: participantCode,
                               selection: selection, demoAppIDs: demoAppIDs)
             presentedResultsID = nil
             demoFeedback = ""
             database = try runtime.store.read()
+            if let newSession = active {
+                Task {
+                    await SupabaseManager.shared.syncSession(newSession)
+                }
+            }
         }
+        return succeeded
     }
 
     @discardableResult

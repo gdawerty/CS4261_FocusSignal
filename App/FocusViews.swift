@@ -84,29 +84,21 @@ private struct HomeView: View {
                     .foregroundStyle(.indigo)
                 }
             }
-            Section("Data export & Cloud") {
+            Section("Data export") {
                 SessionCSVExportLink(
                     title: "Export All Test Data (CSV)",
                     filename: "FocusSignal-Test-Data.csv",
                     csv: model.exportCSV(),
                     accessibilityIdentifier: "export.allSessions"
                 )
-                Button("Sync All Sessions to Supabase") {
-                    model.syncAllToCloud()
-                }
-                Button("Fetch Sessions from Supabase") {
-                    model.fetchFromCloud()
-                }
-                if !model.demoFeedback.isEmpty {
-                    Text(model.demoFeedback)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
             }
         }
         .navigationTitle("FocusSignal")
         .sheet(isPresented: $showingSetup) {
             NavigationStack { FocusSetupView(model: model) }
+        }
+        .task {
+            model.fetchFromCloud()
         }
     }
 }
@@ -186,16 +178,10 @@ private struct AllSessionsView: View {
         }
         .searchable(text: $searchText, prompt: "Search by title or participant code")
         .navigationTitle("All Past Sessions")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    model.fetchFromCloud()
-                } label: {
-                    Label("Refresh from Cloud", systemImage: "arrow.clockwise")
-                }
-            }
-        }
         .refreshable {
+            model.fetchFromCloud()
+        }
+        .task {
             model.fetchFromCloud()
         }
     }
