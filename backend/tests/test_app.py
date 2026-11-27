@@ -1,62 +1,48 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch, Mock
+from datetime import datetime
 from app import create_app
-
-
+from schema import metrics
+U='11111111-1111-4111-8111-111111111111';S='22222222-2222-4222-8222-222222222222';T='33333333-3333-4333-8333-333333333333';D='44444444-4444-4444-8444-444444444444'
+def reply(data,status=200): return Mock(status_code=status,json=lambda:data)
+def sample():
+ return dict(revision=1,consent_version='study-v1',consent_at='2026-11-27T12:00:00Z',observed_at='2026-11-27T12:02:00Z',session=dict(id=S,mode='shortcuts',startedAt='2026-11-27T12:00:00Z',scheduledEnd='2026-11-27T12:30:00Z',status='active',triggers=[dict(id=T,timestamp='2026-11-27T12:01:00Z',kind='repeatedAttempts',reportedIntent='unsure')],decisions=[dict(id=D,triggerID=T,timestamp='2026-11-27T12:01:01Z',decision='goBack',reopenObservationEndsAt='2026-11-27T12:04:01Z')]))
 class APITests(unittest.TestCase):
-    def setUp(self):
-        self.app = create_app({"TESTING": True, "SUPABASE_URL": "https://example.supabase.co",
-                               "SUPABASE_SERVER_KEY": "server-test-key", "DASHBOARD_API_TOKEN": "test-token",
-                               "DASHBOARD_ORIGIN": "https://dashboard.example"})
-        self.client = self.app.test_client()
-        self.auth = {"Authorization": "Bearer test-token"}
-
-    def test_health_is_not_database_readiness(self):
-        client = create_app({"SUPABASE_URL": "", "SUPABASE_SERVER_KEY": ""}).test_client()
-        self.assertEqual(client.get("/health").json, {"service": "FocusSignal", "status": "ok"})
-
-    @patch("app.requests.get")
-    def test_auth_required_before_database_request(self, get):
-        self.assertEqual(self.client.get("/api/sessions").status_code, 401)
-        get.assert_not_called()
-
-    def test_missing_token_fails_closed(self):
-        self.app.config["DASHBOARD_API_TOKEN"] = ""
-        self.assertEqual(self.client.get("/api/sessions", headers=self.auth).status_code, 503)
-
-    def test_missing_database_configuration(self):
-        self.app.config["SUPABASE_SERVER_KEY"] = ""
-        self.assertEqual(self.client.get("/api/sessions", headers=self.auth).status_code, 503)
-
-    @patch("app.requests.get")
-    def test_summary_matches_existing_table_and_excludes_payload(self, get):
-        get.return_value = Mock(status_code=200)
-        get.return_value.json.return_value = [{"id": "session-1", "attempt_count": 3,
-                                              "session_data": {"token": "private"}}]
-        response = self.client.get("/api/sessions?condition=everyOpen&limit=10&offset=2", headers=self.auth)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json["sessions"][0]["attempt_count"], 3)
-        self.assertNotIn("session_data", response.json["sessions"][0])
-        self.assertEqual(get.call_args.kwargs["params"]["experiment_condition"], "eq.everyOpen")
-        self.assertEqual(get.call_args.kwargs["params"]["offset"], "2")
-
-    @patch("app.requests.get")
-    def test_upstream_errors_do_not_leak_secrets(self, get):
-        get.return_value = Mock(status_code=403, text="sensitive upstream message")
-        response = self.client.get("/api/sessions", headers=self.auth)
-        self.assertEqual(response.status_code, 502)
-        self.assertEqual(response.json, {"error": "database_unavailable"})
-
-    def test_invalid_parameters(self):
-        for query in ["limit=0", "limit=101", "offset=-1", "limit=abc", "condition=invalid"]:
-            self.assertEqual(self.client.get("/api/sessions?" + query, headers=self.auth).status_code, 400)
-
-    def test_cors_only_allows_configured_origin(self):
-        response = self.client.options("/api/sessions", headers={"Origin": "https://dashboard.example"})
-        self.assertEqual(response.headers["Access-Control-Allow-Origin"], "https://dashboard.example")
-        response = self.client.options("/api/sessions", headers={"Origin": "https://other.example"})
-        self.assertNotIn("Access-Control-Allow-Origin", response.headers)
-
-
-if __name__ == "__main__":
-    unittest.main()
+ def setUp(self):
+  self.c=create_app(dict(TESTING=True,SUPABASE_URL='https://example.supabase.co',SUPABASE_SERVER_KEY='server',ADMIN_USER_IDS=U)).test_client();self.h={'Authorization':'Bearer participant'}
+ def test_health(self): self.assertEqual(self.c.get('/health').json,dict(service='FocusSignal',status='ok'))
+ @patch('app.requests.request')
+ def test_missing_auth(self,m):
+  self.assertEqual(self.c.get('/api/sessions').status_code,401);m.assert_not_called()
+ @patch('app.requests.request')
+ def test_invalid_auth(self,m):
+  m.return_value=reply({},401);self.assertEqual(self.c.get('/api/sessions',headers=self.h).status_code,401)
+ @patch('app.requests.request')
+ def test_owner_filter(self,m):
+  m.side_effect=[reply({'id':U}),reply([])];self.assertEqual(self.c.get('/api/sessions',headers=self.h).status_code,200);self.assertEqual(m.call_args.kwargs['params']['owner_id'],'eq.'+U)
+ @patch('app.requests.request')
+ def test_admin_denied(self,m):
+  m.return_value=reply({'id':S});self.assertEqual(self.c.get('/api/admin/sessions',headers=self.h).status_code,403)
+ @patch('app.requests.request')
+ def test_verified_owner(self,m):
+  m.side_effect=[reply({'id':U}),reply('saved')];self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,200);self.assertEqual(m.call_args.kwargs['json']['p_owner'],U)
+ @patch('app.requests.request')
+ def test_private_fields_and_duplicate_ids(self,m):
+  for change in ('private','duplicate'):
+   m.return_value=reply({'id':U});data=sample()
+   if change=='private':data['session']['triggers'][0]['returnURL']='secret'
+   else:data['session']['triggers']*=2
+   self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=data).status_code,400)
+ @patch('app.requests.request')
+ def test_atomic_results(self,m):
+  for result,status in [('forbidden',403),('conflict',409),('duplicate',200)]:
+   m.side_effect=[reply({'id':U}),reply(result)];self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,status)
+ @patch('app.requests.request')
+ def test_failure_no_leak(self,m):
+  m.return_value=reply({'secret':'hidden'},500);self.assertEqual(self.c.get('/api/sessions',headers=self.h).json,{'error':'upstream_unavailable'})
+ def test_incomplete_window(self):
+  r=metrics(sample()['session'],datetime.fromisoformat('2026-11-27T12:02:00+00:00'));self.assertEqual(r['incomplete_followup'],1);self.assertIsNone(r['reopen_rate']);self.assertIsNone(r['intentional_interruption_rate']);self.assertIsNone(r['usefulness'])
+ def test_complete_window(self):
+  r=metrics(sample()['session'],datetime.fromisoformat('2026-11-27T12:05:00+00:00'));self.assertEqual(r['no_reopen_observed'],1);self.assertEqual(r['reopen_rate'],0)
+ def test_ended_cuts_observation(self):
+  s=sample()['session'];s.update(status='completed',endedAt='2026-11-27T12:02:00Z');self.assertEqual(metrics(s,datetime.fromisoformat('2026-11-27T12:10:00+00:00'))['incomplete_followup'],1)

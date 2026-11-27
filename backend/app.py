@@ -1,89 +1,144 @@
-"""Azure dashboard API over the existing iPhone focus_sessions table."""
-import hmac
+"""All study data travels through this authenticated Azure API."""
 import os
-from urllib.parse import urlparse
-
+from datetime import datetime
+from uuid import UUID
 import requests
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, g
+from pydantic import ValidationError
+from schema import Upload, metrics
+
+class UpstreamError(Exception):
+    pass
 
 
 def create_app(config=None):
     app = Flask(__name__)
-    app.config.from_mapping(
-        SUPABASE_URL=os.getenv("SUPABASE_URL", "").rstrip("/"),
-        SUPABASE_SERVER_KEY=os.getenv("SUPABASE_SERVER_KEY", ""),
-        DASHBOARD_API_TOKEN=os.getenv("DASHBOARD_API_TOKEN", ""),
-        DASHBOARD_ORIGIN=os.getenv("DASHBOARD_ORIGIN", ""),
-    )
+    app.config.from_mapping(MAX_CONTENT_LENGTH=2*1024*1024,
+        **{k: os.getenv(k, '') for k in ['SUPABASE_URL','SUPABASE_SERVER_KEY','SUPABASE_PUBLISHABLE_KEY','ADMIN_USER_IDS','DASHBOARD_ORIGIN']})
     if config:
         app.config.update(config)
 
+    def upstream(path, method='GET', token=None, **kwargs):
+        url = app.config['SUPABASE_URL'].rstrip('/')
+        key = app.config['SUPABASE_SERVER_KEY']
+        if not url.startswith('https://') or not key:
+            raise UpstreamError()
+        headers = {'apikey': key, 'Authorization': 'Bearer '+(token or key)}
+        try:
+            r = requests.request(method, url+path, headers=headers, timeout=(5,15), allow_redirects=False, **kwargs)
+            return r
+        except requests.RequestException:
+            raise UpstreamError() from None
+
+    @app.errorhandler(UpstreamError)
+    def unavailable(_):
+        return jsonify(error='upstream_unavailable'), 503
+
+    @app.before_request
+    def authenticate():
+        if not request.path.startswith('/api/') or request.method == 'OPTIONS':
+            return None
+        value = request.headers.get('Authorization','')
+        if not value.startswith('Bearer ') or len(value) > 16384:
+            return jsonify(error='unauthorized'), 401
+        r = upstream('/auth/v1/user', token=value[7:])
+        if r.status_code in (401,403):
+            return jsonify(error='unauthorized'), 401
+        if r.status_code != 200:
+            raise UpstreamError()
+        try:
+            user = r.json()
+            g.user_id = str(UUID(user['id']))
+            if user.get('is_anonymous'):
+                return jsonify(error='account_required'), 403
+        except (ValueError, KeyError, TypeError):
+            return jsonify(error='unauthorized'), 401
+        g.admin = g.user_id in {x.strip() for x in app.config['ADMIN_USER_IDS'].split(',') if x.strip()}
+        if request.path.startswith('/api/admin/') and not g.admin:
+            return jsonify(error='admin_required'), 403
+
     @app.after_request
-    def headers(response):
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        origin = app.config["DASHBOARD_ORIGIN"]
-        if origin and request.headers.get("Origin") == origin:
-            response.headers["Access-Control-Allow-Origin"] = origin
-            response.headers["Vary"] = "Origin"
-            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-            response.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
-        return response
+    def headers(r):
+        r.headers['Cache-Control'] = 'no-store'
+        r.headers['X-Content-Type-Options'] = 'nosniff'
+        r.headers['Referrer-Policy'] = 'no-referrer'
+        r.headers['Content-Security-Policy'] = "default-src 'self'; connect-src 'self' https://*.supabase.co; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+        if app.config['DASHBOARD_ORIGIN'] and request.headers.get('Origin') == app.config['DASHBOARD_ORIGIN']:
+            r.headers['Access-Control-Allow-Origin'] = app.config['DASHBOARD_ORIGIN']
+            r.headers['Vary'] = 'Origin'
+            r.headers['Access-Control-Allow-Headers'] = 'Authorization, Content-Type'
+            r.headers['Access-Control-Allow-Methods'] = 'GET, PUT, OPTIONS'
+        return r
 
-    @app.get("/health")
+    @app.get('/health')
     def health():
-        # Process liveness only: never implies a successful database connection.
-        return jsonify(service="FocusSignal", status="ok")
+        return jsonify(service='FocusSignal', status='ok')
 
-    @app.route("/api/sessions", methods=["GET", "OPTIONS"])
-    def sessions():
-        if request.method == "OPTIONS":
-            return "", 204
-        token = app.config["DASHBOARD_API_TOKEN"]
-        if not token:
-            return jsonify(error="dashboard_access_not_configured"), 503
-        provided = request.headers.get("Authorization", "")
-        if not hmac.compare_digest(provided.encode(), ("Bearer " + token).encode()):
-            return jsonify(error="unauthorized"), 401
-        url = app.config["SUPABASE_URL"]
-        key = app.config["SUPABASE_SERVER_KEY"]
-        if urlparse(url).scheme != "https" or not urlparse(url).hostname or not key:
-            return jsonify(error="database_not_configured"), 503
+    @app.get('/')
+    def dashboard():
+        return app.send_static_file('index.html')
+
+    @app.get('/auth-config')
+    def auth_config():
+        return jsonify(url=app.config['SUPABASE_URL'], key=app.config['SUPABASE_PUBLISHABLE_KEY'])
+
+    @app.route('/api/sessions/<uuid:session_id>', methods=['PUT','OPTIONS'])
+    def save(session_id):
+        if request.method == 'OPTIONS': return '',204
         try:
-            limit = int(request.args.get("limit", "100"))
-            offset = int(request.args.get("offset", "0"))
-            if not 1 <= limit <= 100 or offset < 0:
-                raise ValueError
+            upload = Upload.model_validate(request.get_json())
+            if upload.session.id != session_id: raise ValueError()
+        except (ValidationError, ValueError, TypeError):
+            return jsonify(error='invalid_session'),400
+        r = upstream('/rest/v1/rpc/save_study_session', method='POST', json={
+            'p_id':str(session_id), 'p_owner':g.user_id, 'p_revision':upload.revision,
+            'p_consent_version':upload.consent_version, 'p_consent_at':upload.consent_at.isoformat(),
+            'p_data':upload.session.model_dump(mode='json', exclude_none=True),
+            'p_observed_at':upload.observed_at.isoformat()})
+        if r.status_code != 200: raise UpstreamError()
+        result = r.json()
+        if result == 'forbidden': return jsonify(error='forbidden'),403
+        if result == 'conflict': return jsonify(error='revision_conflict'),409
+        if result not in ('saved','duplicate'): raise UpstreamError()
+        return jsonify(status=result, revision=upload.revision)
+
+    def records(admin=False):
+        try:
+            limit=int(request.args.get('limit',100)); offset=int(request.args.get('offset',0))
+            if not 1 <= limit <= 100 or offset < 0: raise ValueError()
         except ValueError:
-            return jsonify(error="invalid_pagination"), 400
-        params = {
-            "select": "id,participant_code,mode,experiment_condition,started_at,ended_at,status,attempt_count,unlock_count",
-            "order": "started_at.desc,id.desc",
-            "limit": str(limit), "offset": str(offset),
-        }
-        condition = request.args.get("condition")
-        if condition:
-            if condition not in {"everyOpen", "behaviorTriggered"}:
-                return jsonify(error="invalid_condition"), 400
-            params["experiment_condition"] = "eq." + condition
-        try:
-            result = requests.get(
-                url + "/rest/v1/focus_sessions", params=params,
-                headers={"apikey": key, "Authorization": "Bearer " + key},
-                timeout=(5, 15), allow_redirects=False,
-            )
-            if result.status_code != 200:
-                app.logger.warning("Supabase read failed: HTTP %s", result.status_code)
-                return jsonify(error="database_unavailable"), 502
-            rows = result.json()
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                raise ValueError("Unexpected database response")
-        except (requests.RequestException, ValueError):
-            app.logger.warning("Supabase request failed")
-            return jsonify(error="database_unavailable"), 502
-        # Defense in depth: never expose full session_data or application tokens.
-        fields = params["select"].split(",")
-        return jsonify(sessions=[{k: row.get(k) for k in fields} for row in rows],
-                       limit=limit, offset=offset)
+            return None, (jsonify(error='invalid_pagination'),400)
+        params={'select':'id,revision,session_data,observed_at','order':'id.asc','limit':limit,'offset':offset}
+        if not admin: params['owner_id']='eq.'+g.user_id
+        for arg, field, allowed in [('condition','experimentCondition',{'everyOpen','behaviorTriggered'}),('mode','mode',{'shortcuts','simulated','deviceActivity'})]:
+            value=request.args.get(arg)
+            if value:
+                if value not in allowed: return None,(jsonify(error='invalid_filter'),400)
+                params['session_data->>'+field]='eq.'+value
+        r=upstream('/rest/v1/study_sessions',params=params)
+        if r.status_code != 200: raise UpstreamError()
+        rows=r.json()
+        if not isinstance(rows,list): raise UpstreamError()
+        return rows,None
+
+    @app.route('/api/sessions',methods=['GET','OPTIONS'])
+    def own_sessions():
+        if request.method == 'OPTIONS': return '',204
+        rows,error=records()
+        if error: return error
+        return jsonify(sessions=rows)
+
+    @app.route('/api/admin/sessions',methods=['GET','OPTIONS'])
+    def admin_sessions():
+        if request.method == 'OPTIONS': return '',204
+        rows,error=records(True)
+        if error: return error
+        output=[]
+        for row in rows:
+            s=row['session_data']
+            output.append(dict(id=row['id'],participant_code=s.get('participantCode'), mode=s['mode'],
+                condition=s.get('experimentCondition'),status=s['status'],started_at=s['startedAt'],ended_at=s.get('endedAt'),
+                **metrics(s,datetime.fromisoformat(row['observed_at'].replace('Z','+00:00')))))
+        return jsonify(sessions=output)
 
     return app
