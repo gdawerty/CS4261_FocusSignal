@@ -117,3 +117,14 @@ study rollout, use two real participant accounts and one allowlisted team accoun
 
 Physical device/cloud checks require the migration, live credentials and deployment; they
 cannot be replaced by the local unit tests or successful unsigned Xcode compilation.
+
+## Source ZIP build configuration
+
+The workflow enables both `SCM_DO_BUILD_DURING_DEPLOYMENT=true` and
+`ENABLE_ORYX_BUILD=true`, includes `.deployment` in the ZIP, and removes
+`WEBSITE_RUN_FROM_PACKAGE` (incompatible with this source-build flow). The November
+startup logs showed only rsync copying source, no Oryx environment, and
+`ModuleNotFoundError: No module named 'requests'`. Re-run **Run workflow** from the
+updated branch, not a previous run pinned to the old commit. Confirm deployment logs
+show Oryx installing requirements, then check `/health`. Restart alone cannot install
+the missing dependencies. Do not install packages manually into a running container.
