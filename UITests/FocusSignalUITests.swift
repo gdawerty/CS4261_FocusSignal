@@ -146,7 +146,12 @@ final class FocusSignalUITests: XCTestCase {
         for _ in 0..<5 where !end.isHittable { app.swipeUp() }
         end.tap()
         XCTAssertTrue(app.navigationBars["Session results"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["results.reopened"].label.contains("1"))
+        // The follow-up metrics are below the first results sections in a List, so
+        // they are not in the accessibility tree until their rows are brought onscreen.
+        let reopenedMetric = app.descendants(matching: .any)["results.reopened"]
+        for _ in 0..<8 where !reopenedMetric.exists { app.swipeUp() }
+        XCTAssertTrue(reopenedMetric.waitForExistence(timeout: 5))
+        XCTAssertTrue(reopenedMetric.label.contains("1"))
         XCTAssertTrue(app.descendants(matching: .any)["results.noReopen"].label.contains("0"))
     }
 

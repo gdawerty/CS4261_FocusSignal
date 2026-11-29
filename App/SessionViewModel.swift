@@ -20,6 +20,13 @@ final class SessionViewModel: ObservableObject {
     var isShortcutDemoBuild: Bool { ScreenTimeRuntime.isShortcutDemoBuild }
     var isReady: Bool { runtime != nil }
     var results: FocusSession? { database.sessions.first { $0.id == presentedResultsID } }
+    private var isUITesting: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        #else
+        false
+        #endif
+    }
 
     func exportCSV(sessionID: UUID? = nil) -> String {
         let sessions = sessionID.map { id in database.sessions.filter { $0.id == id } } ?? database.sessions
@@ -50,7 +57,7 @@ final class SessionViewModel: ObservableObject {
             let updated = try runtime.store.read()
             if updated != database { database = updated }
             if let previousID, active == nil { presentedResultsID = previousID }
-            SupabaseManager.shared.capture(database.sessions)
+            captureStudyDataIfAllowed()
         }
     }
 
@@ -68,14 +75,19 @@ final class SessionViewModel: ObservableObject {
                experimentCondition: ExperimentCondition? = nil, participantCode: String? = nil,
                selection: FamilyActivitySelection, demoAppIDs: Set<String>) -> Bool {
         guard let runtime else { return false }
-        guard studyConsent, SupabaseManager.shared.userID != nil else {
+        // UI tests exercise local focus behavior without a real account or study data.
+        // This exception is compiled out of Release builds, and test sessions are not
+        // enrolled in the cloud upload queue.
+        guard isUITesting || (studyConsent && SupabaseManager.shared.userID != nil) else {
             errorMessage = "Sign in and consent to study uploads before starting a session."
             return false
         }
         let consentAt = Date()
         let newID = UUID()
         let succeeded = perform {
-            try SupabaseManager.shared.enroll(id: newID, consentAt: consentAt)
+            if !isUITesting {
+                try SupabaseManager.shared.enroll(id: newID, consentAt: consentAt)
+            }
             try runtime.start(title: title, mode: mode, configuration: configuration,
                               experimentCondition: experimentCondition, participantCode: participantCode,
                               selection: selection, demoAppIDs: demoAppIDs, sessionID: newID)
@@ -83,7 +95,7 @@ final class SessionViewModel: ObservableObject {
             demoFeedback = ""
             database = try runtime.store.read()
             if active != nil {
-                SupabaseManager.shared.capture(database.sessions)
+                captureStudyDataIfAllowed()
             }
         }
         return succeeded
@@ -206,7 +218,7 @@ final class SessionViewModel: ObservableObject {
             try runtime.end(id, status: cancelled ? .cancelled : .completed)
             database = try runtime.store.read()
             presentedResultsID = id
-            SupabaseManager.shared.capture(database.sessions)
+            captureStudyDataIfAllowed()
         }
     }
 
@@ -215,16 +227,18 @@ final class SessionViewModel: ObservableObject {
         perform {
             try runtime.mutate { try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance) }
             database = try runtime.store.read()
-            SupabaseManager.shared.capture(database.sessions)
+            captureStudyDataIfAllowed()
         }
     }
 
     func syncAllToCloud() {
+        guard !isUITesting else { return }
         SupabaseManager.shared.capture(database.sessions)
         Task { await SupabaseManager.shared.retry() }
     }
 
     func fetchFromCloud() {
+        guard !isUITesting else { return }
         Task { await SupabaseManager.shared.fetchHistory() }
     }
 
@@ -240,7 +254,12 @@ final class SessionViewModel: ObservableObject {
 
     @discardableResult
     private func perform(_ work: () throws -> Void) -> Bool {
-        do { try work(); SupabaseManager.shared.capture(database.sessions); return true }
+        do { try work(); captureStudyDataIfAllowed(); return true }
         catch { errorMessage = error.localizedDescription; return false }
+    }
+
+    private func captureStudyDataIfAllowed() {
+        guard !isUITesting else { return }
+        SupabaseManager.shared.capture(database.sessions)
     }
 }
