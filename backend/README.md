@@ -118,13 +118,17 @@ study rollout, use two real participant accounts and one allowlisted team accoun
 Physical device/cloud checks require the migration, live credentials and deployment; they
 cannot be replaced by the local unit tests or successful unsigned Xcode compilation.
 
-## Source ZIP build configuration
+## Ready-to-run ZIP deployment
 
-The workflow enables both `SCM_DO_BUILD_DURING_DEPLOYMENT=true` and
-`ENABLE_ORYX_BUILD=true`, includes `.deployment` in the ZIP, and removes
-`WEBSITE_RUN_FROM_PACKAGE` (incompatible with this source-build flow). The November
-startup logs showed only rsync copying source, no Oryx environment, and
-`ModuleNotFoundError: No module named 'requests'`. Re-run **Run workflow** from the
-updated branch, not a previous run pinned to the old commit. Confirm deployment logs
-show Oryx installing requirements, then check `/health`. Restart alone cannot install
-the missing dependencies. Do not install packages manually into a running container.
+GitHub Actions installs Linux Python 3.12 wheels into `vendor`, tests imports with
+system site-packages disabled, then uploads source plus dependencies. Azure runs
+`bash /home/site/wwwroot/startup.sh`. Both remote-build settings are false and
+WEBSITE_RUN_FROM_PACKAGE is removed. This avoids the observed Oryx SDK extraction
+failure and missing-dependency startup. A clean ZIP deployment removes stale build
+artifacts. The deployment uses `--ignore-stack true` to prevent Python stack defaults
+from invoking Oryx even when both build settings are disabled. Health verification
+also checks the deployed Git commit marker, so an
+old healthy instance cannot falsely satisfy the deployment check.
+
+Do not deploy the small source-only ZIP from previous workflow runs. Launch a new
+workflow run from the updated branch. No service credentials are included in the ZIP.

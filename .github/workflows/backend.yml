@@ -35,10 +35,13 @@ jobs:
       - name: Package backend only
         run: |
           mkdir package
-          cp backend/app.py backend/schema.py backend/gunicorn.conf.py backend/requirements.txt backend/.deployment package/
+          cp backend/app.py backend/schema.py backend/gunicorn.conf.py backend/requirements.txt backend/.deployment backend/startup.sh package/
           cp -R backend/static package/static
+          python -m pip install --only-binary=:all: --target package/vendor -r backend/requirements.txt
+          python -c 'import json, os; json.dump({"revision": os.environ["GITHUB_SHA"]}, open("package/static/deployment.json", "w"))'
           cd package
-          zip -r ../backend.zip app.py schema.py gunicorn.conf.py requirements.txt .deployment static
+          PYTHONPATH="$PWD/vendor" python -S -c 'from app import create_app; assert create_app().test_client().get("/health").status_code == 200'
+          zip -qr ../backend.zip app.py schema.py gunicorn.conf.py requirements.txt .deployment startup.sh static vendor
       - uses: actions/upload-artifact@v4
         with:
           name: backend-package
@@ -63,14 +66,22 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Configure Python hosting
         run: |
-          az webapp config set --resource-group focussignal-rg --name focussignal-api --linux-fx-version 'PYTHON|3.12' --startup-file 'python -m gunicorn --config gunicorn.conf.py "app:create_app()"' --output none
-          az webapp config appsettings set --resource-group focussignal-rg --name focussignal-api --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true ENABLE_ORYX_BUILD=true SCM_COMMAND_IDLE_TIMEOUT=600 --output none
+          az webapp config set --resource-group focussignal-rg --name focussignal-api --linux-fx-version 'PYTHON|3.12' --startup-file 'bash /home/site/wwwroot/startup.sh' --output none
+          az webapp config appsettings set --resource-group focussignal-rg --name focussignal-api --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false ENABLE_ORYX_BUILD=false SCM_COMMAND_IDLE_TIMEOUT=600 --output none
           az webapp config appsettings delete --resource-group focussignal-rg --name focussignal-api --setting-names WEBSITE_RUN_FROM_PACKAGE --output none
       - name: Allow SCM to settle after configuration
         run: sleep 60
       - name: Deploy backend
-        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --async true --track-status false --output none
+        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --ignore-stack true --async true --track-status false --clean true --output none
       - name: Verify service identity
         run: |
-          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 10 --max-time 30 https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health -o health.json
-          python -c 'import json; data=json.load(open("health.json")); assert data == {"service": "FocusSignal", "status": "ok"}, data'
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent --show-error --max-time 20 https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health -o health.json &&
+               curl --fail --silent --show-error --max-time 20 https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/static/deployment.json -o deployment.json &&
+               python -c 'import json,os; assert json.load(open("health.json")) == {"service":"FocusSignal","status":"ok"}; assert json.load(open("deployment.json"))["revision"] == os.environ["GITHUB_SHA"]'; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "The new deployment did not become healthy. Inspect App Service startup logs."
+          exit 1
