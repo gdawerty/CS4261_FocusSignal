@@ -18,6 +18,11 @@ struct FocusRootView: View {
                 HomeView(model: model)
             }
         }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink("Study account") { StudyAccountView(model: model) }
+            }
+        }
         .onReceive(refresh) { _ in
             if scenePhase == .active { model.refresh() }
         }
@@ -626,5 +631,49 @@ private struct EventLogView: View {
                 }
             }
         }.navigationTitle("Event log")
+    }
+}
+
+
+private struct StudyAccountView: View {
+    @ObservedObject var model: SessionViewModel
+    @ObservedObject private var cloud = SupabaseManager.shared
+    @State private var email = ""
+    @State private var password = ""
+    var body: some View {
+        Form {
+            Section("Study account") {
+                if cloud.userID == nil {
+                    TextField("Email", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
+                    SecureField("Password", text: $password)
+                    Button("Sign in") { Task { await cloud.signIn(email: email, password: password); password = "" } }
+                    Button("Create account") { Task { await cloud.signUp(email: email, password: password); password = "" } }
+                } else {
+                    Text("Signed in")
+                    Button("Sign out") { Task { await cloud.signOut(); model.studyConsent = false } }.disabled(model.active != nil)
+                }
+                Text(cloud.message).font(.caption)
+            }
+            Section("Study consent") {
+                Text("Study sessions upload timing, intervention decisions, intent responses, reopening observations, ratings, and your participant code to the study team through Azure. Your account identifies which sessions you own. App content, app tokens, and return URLs are not uploaded. Offline records upload when this app is opened and connected. Contact the study team to request deletion of uploaded records.")
+                Toggle("I consent to upload new study sessions", isOn: $model.studyConsent).disabled(model.active != nil)
+                Text("Consent applies to new sessions. End the current session before changing accounts or consent. Earlier local sessions are not uploaded automatically.").font(.caption)
+            }
+            Section("Upload status") {
+                ForEach(cloud.statuses.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
+                    LabeledContent(String(id.uuidString.prefix(8)), value: cloud.statuses[id] ?? "Pending")
+                }
+                Button("Retry uploads") { model.syncAllToCloud() }
+            }
+            Section("My Azure history") {
+                Button("Refresh history") { model.fetchFromCloud() }
+                ForEach(cloud.cloudHistory) { row in
+                    VStack(alignment: .leading) {
+                        Text(row.session_data.startedAt.formatted())
+                        Text("\(row.session_data.mode) · \(row.session_data.status)").font(.caption)
+                    }
+                }
+            }
+        }.navigationTitle("Study account")
     }
 }

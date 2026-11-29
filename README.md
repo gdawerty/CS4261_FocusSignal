@@ -1,5 +1,7 @@
 # FocusSignal — CS4261 MVP
 
+Azure backend setup and current integration limitations: [backend/README.md](backend/README.md).
+
 An iOS study-session prototype with two clearly labeled modes:
 
 - **Demo:** three simulated selected-app attempts within five minutes show an in-app intervention. Productive apps and unselected apps do not count. Includes configurable attempt/window/cooldown settings.
@@ -85,7 +87,7 @@ The GitHub Actions workflow runs project validation, core tests, and simulator U
 
 The app stores up to 50 sessions in a JSON file in the App Group container. Simulator/demo fallback storage uses the app's Application Support container. Neither path is inside this repository. The store serializes complete read/modify/write transactions with a separate `flock` lock file and replaces data atomically. Shield updates run under the same lock so a session-end operation cannot race with an old callback and leave stale restrictions.
 
-The storage directory is excluded from device backups, and on iOS files use protection until the first device unlock after restart. Completed sessions retain random local app aliases, decisions, and ratings; opaque application tokens are discarded. No app content, bundle identifiers, or token bytes are displayed in event logs. No backend, analytics, network client, API keys, or cloud sync are configured.
+The storage directory is excluded from device backups, and on iOS files use protection until the first device unlock after restart. Completed sessions retain random local app aliases, decisions, and ratings; opaque application tokens are discarded. No app content, bundle identifiers, or token bytes are displayed in event logs. The iOS app uses Supabase Auth for sign-in and sends consented study sessions through the authenticated Azure API, with a persistent local upload queue. The API stores sanitized records in Supabase and serves an authenticated team dashboard. See `backend/README.md` for the required migration, cloud settings, rollout and live verification steps.
 
 **Delete All Local Data** removes session history and clears FocusSignal restrictions. Corrupt data is reported and preserved until an explicit reset. This is local prototype storage, not a claim of cryptographic anonymity.
 

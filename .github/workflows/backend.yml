@@ -1,0 +1,74 @@
+name: FocusSignal Azure backend
+
+on:
+  push:
+    branches: [Vihaan, main]
+    paths: ['backend/**', '.github/workflows/backend.yml']
+  pull_request:
+    paths: ['backend/**', '.github/workflows/backend.yml']
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the tested backend to Azure
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: focussignal-backend-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r backend/requirements.txt
+      - name: Test API
+        working-directory: backend
+        run: python -m unittest discover -s tests -v
+      - name: Package backend only
+        run: |
+          mkdir package
+          cp backend/app.py backend/schema.py backend/gunicorn.conf.py backend/requirements.txt backend/.deployment package/
+          cp -R backend/static package/static
+          cd package
+          zip -r ../backend.zip app.py schema.py gunicorn.conf.py requirements.txt .deployment static
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-package
+          path: backend.zip
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && (github.ref == 'refs/heads/Vihaan' || github.ref == 'refs/heads/main')
+    needs: test
+    runs-on: ubuntu-latest
+    environment: azure
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-package
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Configure Python hosting
+        run: |
+          az webapp config set --resource-group focussignal-rg --name focussignal-api --linux-fx-version 'PYTHON|3.12' --startup-file 'python -m gunicorn --config gunicorn.conf.py "app:create_app()"' --output none
+          az webapp config appsettings set --resource-group focussignal-rg --name focussignal-api --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true ENABLE_ORYX_BUILD=true --output none
+          az webapp config appsettings delete --resource-group focussignal-rg --name focussignal-api --setting-names WEBSITE_RUN_FROM_PACKAGE --output none
+      - name: Deploy backend
+        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --output none
+      - name: Verify service identity
+        run: |
+          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 10 --max-time 30 https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health -o health.json
+          python -c 'import json; data=json.load(open("health.json")); assert data == {"service": "FocusSignal", "status": "ok"}, data'

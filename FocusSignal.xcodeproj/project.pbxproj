@@ -40,6 +40,7 @@
 		F0C05000000000000000009D /* ManagedSettings.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0C05000000000000000001C /* ManagedSettings.framework */; };
 		F0C05000000000000000009E /* FocusSignalCore in Frameworks */ = {isa = PBXBuildFile; productRef = F0C0500000000000000000A8 /* FocusSignalCore */; };
 		F0C05000000000000000009F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F0C050000000000000000010 /* PrivacyInfo.xcprivacy */; };
+		F0C0500000000000000000B1 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 578CB95D30B8BD2300A18FC6 /* Supabase */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -213,6 +214,7 @@
 				F0C05000000000000000009C /* DeviceActivity.framework in Frameworks */,
 				F0C05000000000000000009D /* ManagedSettings.framework in Frameworks */,
 				F0C05000000000000000009E /* FocusSignalCore in Frameworks */,
+				F0C0500000000000000000B1 /* Supabase in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -431,6 +433,7 @@
 			name = FocusSignalShortcutDemo;
 			packageProductDependencies = (
 				F0C0500000000000000000A8 /* FocusSignalCore */,
+				578CB95D30B8BD2300A18FC6 /* Supabase */,
 			);
 			productName = FocusSignalShortcutDemo;
 			productReference = F0C050000000000000000094 /* FocusSignalShortcutDemo.app */;

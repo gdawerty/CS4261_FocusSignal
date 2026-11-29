@@ -1,0 +1,130 @@
+# FocusSignal authenticated Azure backend
+
+Architecture: iPhone -> Azure study API -> Supabase database; dashboard -> Azure study API.
+Both clients sign in through Supabase Auth. Only authentication calls go directly to
+Supabase. Azure validates each bearer token against Supabase `/auth/v1/user` and never
+trusts a client-supplied owner ID. Dashboard access additionally requires an explicit
+server-side user UUID allowlist. No shared dashboard token is used anymore.
+
+## Cloud rollout (in this order)
+
+1. In Supabase SQL Editor run `migrations/001_study_api.sql`. This creates a separate
+   `study_sessions` table and an atomic save RPC, with no anon/authenticated table or
+   RPC access. Old `focus_sessions` data remains untouched and is not silently assigned
+   to new user accounts or mixed into the study dashboard.
+2. Enable email/password authentication in Supabase Authentication. Create the study
+   team accounts (or sign up in the app) and complete email confirmation if enabled.
+   Copy team members' user UUIDs from Authentication -> Users. Organization membership
+   is NOT an application login and does not grant dashboard access.
+3. On Azure Web App `focussignal-api` set:
+   - `SUPABASE_URL=https://ynhkcmohkvktbdbvptaf.supabase.co`
+   - `SUPABASE_SERVER_KEY`: legacy service_role JWT, server only.
+   - `SUPABASE_PUBLISHABLE_KEY`: project's public publishable key (same project as iOS).
+   - `ADMIN_USER_IDS`: comma-separated confirmed Auth user UUIDs for the team.
+   - `DASHBOARD_ORIGIN`: only needed if Aaron hosts a separate dashboard; exact HTTPS
+     origin without trailing slash. The included dashboard is served by Azure itself.
+   Remove obsolete `DASHBOARD_API_TOKEN` after migrating clients; it is not accepted.
+4. Keep the GitHub `azure` environment and its three Azure identity secrets. Identity
+   `focussignal-github` needs Website Contributor on `focussignal-api`. Federation subject:
+   `repo:gdawerty@145407298/CS4261_FocusSignal@1428535637:environment:azure`.
+5. Review/merge Vihaan when ready, then manually run **FocusSignal Azure backend** with
+   deployment enabled. It configures Python 3.12/Gunicorn and packages the backend plus
+   dashboard. Pushes only test. `/health` checks process liveness, not DB readiness.
+6. Install the updated iPhone build. Open Study account, create/sign in to an account,
+   accept study consent, then start a NEW session. Existing local sessions are not
+   retroactively consented or uploaded. Reopen the app to retry uploads after offline use.
+7. Open the Azure site's root URL for team sign-in/dashboard, or integrate Aaron's UI
+   with `/api/admin/sessions`. Test the checks below before reporting deployment complete.
+8. Once all phones have migrated, execute the commented REVOKE at the end of the SQL
+   migration to remove direct access to the legacy `focus_sessions` table. Review any
+   existing grants/policies with Samar. Do not distribute old builds for study use.
+
+## API contract
+
+Every `/api/` call requires `Authorization: Bearer <Supabase user access token>`.
+- PUT `/api/sessions/<uuid>`: strict envelope with `revision` (positive integer),
+  `consent_version: "study-v1"`, `consent_at`, `observed_at`, and `session`. See `schema.py`
+  and `tests/test_app.py` for exact field names/examples. All timestamps are ISO 8601
+  with timezone. Unknown fields (including private tokens/return URLs) are rejected.
+- GET `/api/sessions?limit=100&offset=0`: verified participant's sanitized history.
+- GET `/api/admin/sessions?limit=100&offset=0`: team-only analytical session rows.
+  Optional `mode=shortcuts|simulated|deviceActivity` and
+  `condition=everyOpen|behaviorTriggered`. Paginate until fewer than limit rows return.
+- GET `/auth-config`: public sign-in configuration only, no server credentials.
+- GET `/health`: public process liveness.
+
+401: missing/expired login; 403: wrong owner or non-admin; 409: stale/conflicting revision;
+400: invalid payload/filter; 503: missing config or upstream problem.
+
+The database serializes writes per session UUID. A replay of the same revision and data
+is a success; a different/older payload at that revision is rejected. Existing event IDs
+must remain in subsequent snapshots. iOS coalesces intermediate snapshots while retaining
+all events and their IDs, and does not overwrite newer queued data when an older request
+finishes. Only the account that enrolled the session can upload it. Restoring local data
+from a second device is not a supported editing workflow: conflicting revisions fail
+visibly rather than overwriting server data.
+
+## Metrics and privacy
+
+API exposes intervention counts, decisions, intent counts, ratings, session duration,
+reopening counts and rates. Go Back rate denominator is decisions, not interventions.
+Intentional interruption rate excludes unsure/unanswered intent. Reopen rate excludes
+incomplete/untracked follow-ups. Observation is limited by the snapshot's `observed_at`
+and session end, never by server wall-clock/upload time. App-open reporting depends on
+working Shortcuts automations; no reopening report is not proof of focus or zero usage.
+Missing ratings are null. Simulated mode stays labeled and is excluded by the dashboard's
+default Shortcuts filter. Dashboard CSV exports the currently loaded filtered sessions.
+
+The iPhone's explicit study DTO omits app aliases/tokens, return URLs, and freeform titles.
+Participant codes must be pseudonyms. Tokens are managed by the Supabase iOS Auth SDK;
+browser dashboard tokens stay in memory. The team access list is controlled only in Azure,
+not editable user metadata. Enable HTTPS Only in Azure.
+
+## Offline behavior and scope
+
+Consent/owner enrollment is persisted before session creation. The existing local session
+store is the source of truth; a separate protected, backup-excluded queue persists latest
+sanitized upload snapshots and revisions. App/extension updates are captured when the
+foreground app refreshes, including end/expiry and follow-up windows. Uploads retry about
+every 30 seconds while the app is foregrounded, or via Retry uploads. iOS does not guarantee
+background execution: reopen FocusSignal after a session/connection outage. First sign-in
+needs internet; already signed-in participants can start sessions offline.
+
+Local deletion does not withdraw already queued/uploaded study records; participants are
+told to contact the study team for server deletion. The current study uses one account per
+participant and a personal device; local UI history is device-local, not a shared-device
+account vault. Existing local records are preserved for continuity but are not cloud study
+records. The included dashboard is a working integration baseline for Aaron to extend.
+
+## Verification
+
+Run `python -m unittest discover -s tests -v` in backend after installing requirements.
+Auth/upstream unit tests are mocked and do not prove live database authorization.
+`tests/database_smoke.sql` is an optional transactional SQL check for ownership,
+retries, stale revisions and grants after migration (ends with ROLLBACK). Before
+study rollout, use two real participant accounts and one allowlisted team account:
+
+1. Start/finish/rate on phone, check Uploaded, view own Azure history and team dashboard.
+2. Airplane mode: start/finish locally, relaunch offline, verify Pending/Failed persists;
+   reconnect/reopen/retry and verify one server row with all events and final ratings.
+3. Replay identical upload: no duplicate row/events. Send older revision: 409. Another
+   participant PUT with same session UUID: 403; their history must not show that session.
+4. Ordinary participant requesting admin API: 403. Invalid token: 401. Missing server
+   configuration: no data leakage. Direct anon/authenticated table reads must be denied.
+5. Check incomplete follow-ups and missing ratings stay unknown. Check CSV and filters.
+6. Confirm updated mobile build writes only `study_sessions` through Azure, not the legacy
+   table, using Azure request logs and database entries.
+
+Physical device/cloud checks require the migration, live credentials and deployment; they
+cannot be replaced by the local unit tests or successful unsigned Xcode compilation.
+
+## Source ZIP build configuration
+
+The workflow enables both `SCM_DO_BUILD_DURING_DEPLOYMENT=true` and
+`ENABLE_ORYX_BUILD=true`, includes `.deployment` in the ZIP, and removes
+`WEBSITE_RUN_FROM_PACKAGE` (incompatible with this source-build flow). The November
+startup logs showed only rsync copying source, no Oryx environment, and
+`ModuleNotFoundError: No module named 'requests'`. Re-run **Run workflow** from the
+updated branch, not a previous run pinned to the old commit. Confirm deployment logs
+show Oryx installing requirements, then check `/health`. Restart alone cannot install
+the missing dependencies. Do not install packages manually into a running container.

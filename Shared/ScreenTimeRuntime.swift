@@ -162,7 +162,7 @@ final class ScreenTimeRuntime {
 
     func start(title: String, mode: TriggerMode, configuration: SessionConfiguration,
                experimentCondition: ExperimentCondition? = nil, participantCode: String? = nil,
-               selection: FamilyActivitySelection, demoAppIDs: Set<String>) throws {
+               selection: FamilyActivitySelection, demoAppIDs: Set<String>, sessionID: UUID = UUID()) throws {
         try reconcile()
         let apps: [SelectedApp]
         if mode == .deviceActivity {
@@ -177,7 +177,7 @@ final class ScreenTimeRuntime {
         let session = try mutate(at: now) {
             try $0.start(title: title, mode: mode, configuration: configuration,
                          experimentCondition: experimentCondition, participantCode: participantCode,
-                         apps: apps, at: now)
+                         apps: apps, at: now, id: sessionID)
         }
         do {
             try engine(for: mode).start(session: session)

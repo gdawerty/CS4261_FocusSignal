@@ -10,6 +10,7 @@ final class SessionViewModel: ObservableObject {
     @Published var presentedResultsID: UUID?
     @Published var demoFeedback = ""
     @Published var isAuthorizing = false
+    @Published var studyConsent = false
     private var runtime: ScreenTimeRuntime?
     private var refreshCount = 0
 
@@ -49,6 +50,7 @@ final class SessionViewModel: ObservableObject {
             let updated = try runtime.store.read()
             if updated != database { database = updated }
             if let previousID, active == nil { presentedResultsID = previousID }
+            SupabaseManager.shared.capture(database.sessions)
         }
     }
 
@@ -66,17 +68,22 @@ final class SessionViewModel: ObservableObject {
                experimentCondition: ExperimentCondition? = nil, participantCode: String? = nil,
                selection: FamilyActivitySelection, demoAppIDs: Set<String>) -> Bool {
         guard let runtime else { return false }
+        guard studyConsent, SupabaseManager.shared.userID != nil else {
+            errorMessage = "Sign in and consent to study uploads before starting a session."
+            return false
+        }
+        let consentAt = Date()
+        let newID = UUID()
         let succeeded = perform {
+            try SupabaseManager.shared.enroll(id: newID, consentAt: consentAt)
             try runtime.start(title: title, mode: mode, configuration: configuration,
                               experimentCondition: experimentCondition, participantCode: participantCode,
-                              selection: selection, demoAppIDs: demoAppIDs)
+                              selection: selection, demoAppIDs: demoAppIDs, sessionID: newID)
             presentedResultsID = nil
             demoFeedback = ""
             database = try runtime.store.read()
-            if let newSession = active {
-                Task {
-                    await SupabaseManager.shared.syncSession(newSession)
-                }
+            if active != nil {
+                SupabaseManager.shared.capture(database.sessions)
             }
         }
         return succeeded
@@ -199,11 +206,7 @@ final class SessionViewModel: ObservableObject {
             try runtime.end(id, status: cancelled ? .cancelled : .completed)
             database = try runtime.store.read()
             presentedResultsID = id
-            if let finishedSession = database.sessions.first(where: { $0.id == id }) {
-                Task {
-                    await SupabaseManager.shared.syncSession(finishedSession)
-                }
-            }
+            SupabaseManager.shared.capture(database.sessions)
         }
     }
 
@@ -212,66 +215,17 @@ final class SessionViewModel: ObservableObject {
         perform {
             try runtime.mutate { try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance) }
             database = try runtime.store.read()
-            if let ratedSession = database.sessions.first(where: { $0.id == sessionID }) {
-                Task {
-                    await SupabaseManager.shared.syncSession(ratedSession)
-                }
-            }
+            SupabaseManager.shared.capture(database.sessions)
         }
     }
 
     func syncAllToCloud() {
-        let sessions = database.sessions
-        guard !sessions.isEmpty else {
-            demoFeedback = "No local sessions to sync."
-            return
-        }
-        demoFeedback = "Syncing \(sessions.count) session(s) to Supabase..."
-        Task {
-            var successCount = 0
-            var lastError = ""
-            for session in sessions {
-                let result = await SupabaseManager.shared.syncSession(session)
-                switch result {
-                case .success:
-                    successCount += 1
-                case .failure(let error):
-                    lastError = String(describing: error)
-                }
-            }
-            if lastError.isEmpty {
-                demoFeedback = "Synced \(successCount) session(s) to Supabase!"
-            } else {
-                demoFeedback = "Sync error (\(successCount)/\(sessions.count)): \(lastError)"
-            }
-        }
+        SupabaseManager.shared.capture(database.sessions)
+        Task { await SupabaseManager.shared.retry() }
     }
 
     func fetchFromCloud() {
-        demoFeedback = "Fetching from Supabase..."
-        Task {
-            let result = await SupabaseManager.shared.fetchSessions()
-            switch result {
-            case .success(let cloudSessions):
-                if cloudSessions.isEmpty {
-                    demoFeedback = "Connected, but 0 sessions found in Supabase."
-                } else {
-                    if let runtime {
-                        try? runtime.mutate { db in
-                            for s in cloudSessions {
-                                if !db.sessions.contains(where: { $0.id == s.id }) {
-                                    db.sessions.append(s)
-                                }
-                            }
-                        }
-                        database = (try? runtime.store.read()) ?? database
-                    }
-                    demoFeedback = "Loaded \(cloudSessions.count) session(s) from Supabase!"
-                }
-            case .failure(let error):
-                demoFeedback = "Fetch error: \(String(describing: error))"
-            }
-        }
+        Task { await SupabaseManager.shared.fetchHistory() }
     }
 
     func deleteAll() {
@@ -286,7 +240,7 @@ final class SessionViewModel: ObservableObject {
 
     @discardableResult
     private func perform(_ work: () throws -> Void) -> Bool {
-        do { try work(); return true }
+        do { try work(); SupabaseManager.shared.capture(database.sessions); return true }
         catch { errorMessage = error.localizedDescription; return false }
     }
 }
