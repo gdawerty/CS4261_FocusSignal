@@ -160,19 +160,33 @@ public final class SupabaseManager: ObservableObject {
     func retry() async { nextRetry = .distantPast; await flush() }
     private func flush() async {
         guard !busy, storageReady, let owner=userID, Date() >= nextRetry else { return }
-        busy=true; defer { busy=false }
+        busy=true
+        defer {
+            busy=false
+            if nextRetry <= Date() { nextRetry=Date().addingTimeInterval(30) }
+        }
         nextRetry=Date().addingTimeInterval(30)
-        for (id,entry) in queue.sorted(by: { $0.key.uuidString < $1.key.uuidString }) where entry.owner == owner && entry.revision > entry.acknowledged {
-            guard let body=entry.body else { continue }
+        var uploadedAny=false
+        while let id=queue.keys.sorted(by: { $0.uuidString < $1.uuidString }).first(where: { id in
+            guard let entry=queue[id] else { return false }
+            return entry.owner == owner && entry.revision > entry.acknowledged
+        }) {
+            guard let entry=queue[id], let body=entry.body else { break }
             do {
                 _ = try await request("api/sessions/\(id.uuidString)",method:"PUT",body:body)
-                if var latest=queue[id] { latest.acknowledged=entry.revision; queue[id]=latest; try persist() }
-                updateStatuses(); message="Study data uploaded to Azure."
+                if var latest=queue[id] {
+                    latest.acknowledged=max(latest.acknowledged,entry.revision)
+                    queue[id]=latest
+                    try persist()
+                }
+                uploadedAny=true
+                updateStatuses()
             } catch {
                 statuses[id]="Failed — will retry"; message="Upload failed (\((error as NSError).code)). Local data is retained; retry when connected."
-                break
+                return
             }
         }
+        if uploadedAny { message="Study data uploaded to Azure." }
     }
     func fetchHistory() async {
         guard userID != nil else { return }

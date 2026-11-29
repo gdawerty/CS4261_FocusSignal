@@ -224,11 +224,15 @@ final class SessionViewModel: ObservableObject {
 
     func rate(sessionID: UUID, usefulness: Int, annoyance: Int) {
         guard let runtime else { return }
-        perform {
+        let saved = perform {
             try runtime.mutate { try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance) }
             database = try runtime.store.read()
-            captureStudyDataIfAllowed()
         }
+        guard saved, !isUITesting else { return }
+
+        // Rating changes happen after the session's initial upload. Force the latest
+        // revision through Azure now instead of waiting for the normal retry interval.
+        Task { await SupabaseManager.shared.retry() }
     }
 
     func syncAllToCloud() {

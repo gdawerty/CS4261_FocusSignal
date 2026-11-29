@@ -13,14 +13,9 @@ struct FocusRootView: View {
             if let session = model.active {
                 ActiveSessionView(model: model, session: session)
             } else if let session = model.results {
-                SessionResultsView(model: model, session: session)
+                SessionResultsView(model: model, sessionID: session.id)
             } else {
                 HomeView(model: model)
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink("Study account") { StudyAccountView(model: model) }
             }
         }
         .onReceive(refresh) { _ in
@@ -52,6 +47,18 @@ private struct HomeView: View {
                         .buttonStyle(.borderedProminent).controlSize(.large)
                         .accessibilityIdentifier("setupSession").disabled(!model.isReady)
                 }.padding(.vertical, 12)
+            }
+            Section("Study account") {
+                NavigationLink {
+                    StudyAccountView(model: model)
+                } label: {
+                    Label("Sign in / create account", systemImage: "person.crop.circle")
+                        .foregroundStyle(.indigo)
+                }
+                .accessibilityIdentifier("studyAccountLink")
+                Text("Sign in and give study-upload consent before starting a session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Recent sessions") {
                 if model.database.sessions.isEmpty {
@@ -134,8 +141,8 @@ private struct AllSessionsView: View {
                 )
             } else {
                 ForEach(filteredSessions) { session in
-                    Button {
-                        model.presentedResultsID = session.id
+                    NavigationLink {
+                        SessionResultsView(model: model, sessionID: session.id)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -178,6 +185,7 @@ private struct AllSessionsView: View {
                         }
                         .padding(.vertical, 4)
                     }
+                    .accessibilityIdentifier("pastSessionRow")
                 }
             }
         }
@@ -488,12 +496,29 @@ private struct FrictionView: View {
 
 private struct SessionResultsView: View {
     @ObservedObject var model: SessionViewModel
-    let session: FocusSession
+    @Environment(\.dismiss) private var dismiss
+    let sessionID: UUID
     @State private var usefulness = 3
     @State private var annoyance = 3
-    private var metrics: SessionMetrics { .init(session: session) }
     func percentage(_ fraction: Double?) -> String { fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—" }
+
     var body: some View {
+        Group {
+            if let session = model.database.sessions.first(where: { $0.id == sessionID }) {
+                resultsContent(for: session)
+            } else {
+                ContentUnavailableView(
+                    "Session Not Found",
+                    systemImage: "clock.badge.questionmark",
+                    description: Text("This session is no longer available on this device.")
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func resultsContent(for session: FocusSession) -> some View {
+        let metrics = SessionMetrics(session: session)
         List {
             Section {
                 Text(session.title).font(.title.bold())
@@ -580,7 +605,14 @@ private struct SessionResultsView: View {
                     .accessibilityIdentifier("saveRatings")
                 if session.ratings != nil { Text("Ratings saved on this device.").accessibilityIdentifier("ratingsSaved") }
             }
-            Button("Done") { model.presentedResultsID = nil }.accessibilityIdentifier("resultsDone")
+            Button("Done") {
+                if model.presentedResultsID == session.id {
+                    model.presentedResultsID = nil
+                } else {
+                    dismiss()
+                }
+            }
+            .accessibilityIdentifier("resultsDone")
         }
         .navigationTitle("Session results")
         .onAppear {

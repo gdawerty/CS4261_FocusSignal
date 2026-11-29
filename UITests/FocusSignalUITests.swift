@@ -115,6 +115,34 @@ final class FocusSignalUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["results.continue"].label.contains("—"))
     }
 
+    func testPastSessionRowImmediatelyOpensResults() {
+        startDemo()
+        let end = app.buttons["endSession"]
+        for _ in 0..<4 where !end.isHittable { app.swipeUp() }
+        end.tap()
+        XCTAssertTrue(app.navigationBars["Session results"].waitForExistence(timeout: 5))
+        let done = app.buttons["resultsDone"]
+        for _ in 0..<8 where !done.isHittable { app.swipeUp() }
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+
+        let allSessions = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "View All Past Sessions")
+        ).firstMatch
+        for _ in 0..<4 where !allSessions.isHittable { app.swipeUp() }
+        XCTAssertTrue(allSessions.waitForExistence(timeout: 5))
+        allSessions.tap()
+        XCTAssertTrue(app.navigationBars["All Past Sessions"].waitForExistence(timeout: 5))
+
+        let sessionRow = app.buttons["pastSessionRow"].firstMatch
+        XCTAssertTrue(sessionRow.waitForExistence(timeout: 5))
+        sessionRow.tap()
+        XCTAssertTrue(app.navigationBars["Session results"].waitForExistence(timeout: 5))
+        let resultsDone = app.buttons["resultsDone"]
+        for _ in 0..<8 where !resultsDone.isHittable { app.swipeUp() }
+        XCTAssertTrue(resultsDone.isHittable)
+    }
+
     func testShortcutURLEventsOpenFrictionAtConfiguredThreshold() {
         startShortcutsSession()
         // The accessibility element type differs across iOS versions.
