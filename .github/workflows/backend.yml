@@ -70,7 +70,7 @@ jobs:
           az webapp config appsettings set --resource-group focussignal-rg --name focussignal-api --settings SCM_DO_BUILD_DURING_DEPLOYMENT=false ENABLE_ORYX_BUILD=false SCM_COMMAND_IDLE_TIMEOUT=600 --output none
           az webapp config appsettings delete --resource-group focussignal-rg --name focussignal-api --setting-names WEBSITE_RUN_FROM_PACKAGE --output none
       - name: Deploy backend
-        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --async true --track-status false --clean true --output none
+        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --ignore-stack true --async true --track-status false --clean true --output none
       - name: Verify service identity
         run: |
           for attempt in $(seq 1 40); do

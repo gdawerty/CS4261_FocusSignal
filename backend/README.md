@@ -125,7 +125,9 @@ system site-packages disabled, then uploads source plus dependencies. Azure runs
 `bash /home/site/wwwroot/startup.sh`. Both remote-build settings are false and
 WEBSITE_RUN_FROM_PACKAGE is removed. This avoids the observed Oryx SDK extraction
 failure and missing-dependency startup. A clean ZIP deployment removes stale build
-artifacts. Health verification also checks the deployed Git commit marker, so an
+artifacts. The deployment uses `--ignore-stack true` to prevent Python stack defaults
+from invoking Oryx even when both build settings are disabled. Health verification
+also checks the deployed Git commit marker, so an
 old healthy instance cannot falsely satisfy the deployment check.
 
 Do not deploy the small source-only ZIP from previous workflow runs. Launch a new
