@@ -64,10 +64,10 @@ jobs:
       - name: Configure Python hosting
         run: |
           az webapp config set --resource-group focussignal-rg --name focussignal-api --linux-fx-version 'PYTHON|3.12' --startup-file 'python -m gunicorn --config gunicorn.conf.py "app:create_app()"' --output none
-          az webapp config appsettings set --resource-group focussignal-rg --name focussignal-api --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true ENABLE_ORYX_BUILD=true --output none
+          az webapp config appsettings set --resource-group focussignal-rg --name focussignal-api --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true ENABLE_ORYX_BUILD=true SCM_COMMAND_IDLE_TIMEOUT=600 --output none
           az webapp config appsettings delete --resource-group focussignal-rg --name focussignal-api --setting-names WEBSITE_RUN_FROM_PACKAGE --output none
       - name: Deploy backend
-        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --output none
+        run: az webapp deploy --resource-group focussignal-rg --name focussignal-api --src-path backend.zip --type zip --async true --track-status false --output none
       - name: Verify service identity
         run: |
           curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 10 --max-time 30 https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health -o health.json
