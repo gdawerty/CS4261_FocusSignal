@@ -28,8 +28,9 @@ server-side user UUID allowlist. No shared dashboard token is used anymore.
    `focussignal-github` needs Website Contributor on `focussignal-api`. Federation subject:
    `repo:gdawerty@145407298/CS4261_FocusSignal@1428535637:environment:azure`.
 5. Review/merge Vihaan when ready, then manually run **FocusSignal Azure backend** with
-   deployment enabled. It configures Python 3.12/Gunicorn and packages the backend plus
-   dashboard. Pushes only test. `/health` checks process liveness, not DB readiness.
+   deployment enabled. It tests and builds the React/TypeScript dashboard, configures
+   Python 3.12/Gunicorn, and packages the backend plus dashboard. Pushes only test/build;
+   they do not deploy. `/health` checks process liveness, not DB readiness.
 6. Install the updated iPhone build. Open Study account, create/sign in to an account,
    accept study consent, then start a NEW session. Existing local sessions are not
    retroactively consented or uploaded. Reopen the app to retry uploads after offline use.
@@ -66,19 +67,22 @@ visibly rather than overwriting server data.
 
 ## Metrics and privacy
 
-API exposes intervention counts, decisions, intent counts, ratings, session duration,
-reopening counts and rates. Go Back rate denominator is decisions, not interventions.
+API exposes intervention counts, decisions, intent counts, ratings, optional early-ending
+reasons, and optional task-return self-reports, session duration, and reopening counts/rates.
+Early ending is calculated from the actual end time versus the scheduled end, independent
+of whether the participant selected End or Cancel. Go Back rate denominator is decisions, not interventions.
 Intentional interruption rate excludes unsure/unanswered intent. Reopen rate excludes
 incomplete/untracked follow-ups. Observation is limited by the snapshot's `observed_at`
 and session end, never by server wall-clock/upload time. App-open reporting depends on
 working Shortcuts automations; no reopening report is not proof of focus or zero usage.
-Missing ratings are null. Simulated mode stays labeled and is excluded by the dashboard's
-default Shortcuts filter. Dashboard CSV exports the currently loaded filtered sessions.
+Missing ratings are null. Simulated-mode records are excluded from the study dashboard.
+Dashboard CSV exports the currently loaded filtered study sessions.
 
 The iPhone's explicit study DTO omits app aliases/tokens, return URLs, and freeform titles.
 Participant codes must be pseudonyms. Tokens are managed by the Supabase iOS Auth SDK;
 browser dashboard tokens stay in memory. The team access list is controlled only in Azure,
-not editable user metadata. Enable HTTPS Only in Azure.
+not editable user metadata. Enable HTTPS Only in Azure. Setup duration and assistance are
+collected by the researcher during observed Shortcut setup rather than through app telemetry.
 
 ## Offline behavior and scope
 
@@ -94,9 +98,26 @@ Local deletion does not withdraw already queued/uploaded study records; particip
 told to contact the study team for server deletion. The current study uses one account per
 participant and a personal device; local UI history is device-local, not a shared-device
 account vault. Existing local records are preserved for continuity but are not cloud study
-records. The included dashboard is a working integration baseline for Aaron to extend.
+records. The React/TypeScript dashboard source is in `dashboard/`; its production build is
+written to `backend/static/` and served by the Azure backend. Sessions now carry optional
+early-ending reasons and task-return self-reports. Condition order is summarized from each
+coded participant's first recorded session. Researchers should record setup duration and
+assistance while observing Shortcut setup; the participant instructions standardize the
+steps but are not themselves a setup-time measurement.
 
 ## Verification
+
+Dashboard source lives in `dashboard/`. To test and rebuild it locally:
+
+```sh
+npm ci --prefix dashboard
+npm test --prefix dashboard
+npm run build --prefix dashboard
+```
+
+The build writes the deployable site to `backend/static/`. Commit both dashboard source
+and built assets; the backend workflow tests/builds on push, but Azure publication still
+requires manually running that workflow with deployment enabled.
 
 Run `python -m unittest discover -s tests -v` in backend after installing requirements.
 Auth/upstream unit tests are mocked and do not prove live database authorization.

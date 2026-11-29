@@ -8,7 +8,8 @@ public enum SessionCSVExporter {
         "intervention_count", "trigger_index", "trigger_id", "trigger_time", "attempt_count",
         "reported_intent", "decision", "continue_reason", "go_back_rate", "continue_rate",
         "intentional_intervention_count", "distracting_intervention_count", "false_positive_rate",
-        "reopen_within_3m", "reopened_at", "reopen_rate", "usefulness", "annoyance"
+        "reopen_within_3m", "reopened_at", "reopen_rate", "usefulness", "annoyance",
+        "end_reason", "returned_to_task"
     ]
 
     public static func csv(sessions: [FocusSession], asOf date: Date = Date()) -> String {
@@ -89,6 +90,8 @@ public enum SessionCSVExporter {
         let reopenRate = metrics.reopenRate.map { String($0) } ?? ""
         let usefulness = session.ratings.map { String($0.usefulness) } ?? ""
         let annoyance = session.ratings.map { String($0.annoyance) } ?? ""
+        let endReason = session.endReason?.rawValue ?? ""
+        let returnedToTask = session.ratings?.returnedToTask?.rawValue ?? ""
 
         let row: [String] = [
             rowType,
@@ -117,7 +120,9 @@ public enum SessionCSVExporter {
             reopenedAt,
             reopenRate,
             usefulness,
-            annoyance
+            annoyance,
+            endReason,
+            returnedToTask
         ]
         return row
     }

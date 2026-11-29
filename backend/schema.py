@@ -26,6 +26,7 @@ class Decision(Strict):
 class Ratings(Strict):
     usefulness: int = Field(ge=1, le=5)
     annoyance: int = Field(ge=1, le=5)
+    returnedToTask: Literal['yes','partly','no','unsure'] | None = None
 
 class Session(Strict):
     id: UUID
@@ -36,6 +37,7 @@ class Session(Strict):
     scheduledEnd: datetime
     endedAt: datetime | None = None
     status: Literal['active','completed','cancelled','interrupted']
+    endReason: Literal['completedGoal','neededBreak','lostFocus','technicalIssue','other'] | None = None
     triggers: list[Trigger] = Field(max_length=5000)
     decisions: list[Decision] = Field(max_length=5000)
     ratings: Ratings | None = None
@@ -51,6 +53,10 @@ class Session(Strict):
             raise ValueError('Invalid session times')
         if (self.status == 'active') != (self.endedAt is None):
             raise ValueError('End time must match status')
+        if self.status == 'active' and self.ratings is not None:
+            raise ValueError('Post-session feedback requires an ended session')
+        if self.endReason is not None and (self.status == 'active' or self.endedAt is None or self.endedAt >= self.scheduledEnd):
+            raise ValueError('Early-ending reason requires an early-ended session')
         triggers = {t.id: t for t in self.triggers}
         if len(triggers) != len(self.triggers) or len({d.id for d in self.decisions}) != len(self.decisions):
             raise ValueError('Duplicate event IDs')
@@ -92,6 +98,9 @@ def metrics(data, observed_at):
     no_reopen = sum(d.reopenedAt is None and d.reopenObservationEndsAt <= through for d in tracked)
     classified = intents['intentional'] + intents['distracting']
     return dict(interventions=len(s.triggers), go_back=len(back), continued=len(s.decisions)-len(back),
+        ended_early=bool(s.endedAt and s.endedAt < s.scheduledEnd),
+        end_reason=s.endReason,
+        returned_to_task=s.ratings.returnedToTask if s.ratings else None,
         **intents, unanswered=len(s.triggers)-sum(intents.values()),
         go_back_rate=len(back)/len(s.decisions) if s.decisions else None,
         intentional_interruption_rate=intents['intentional']/classified if classified else None,

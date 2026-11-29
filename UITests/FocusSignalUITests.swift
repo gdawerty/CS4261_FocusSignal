@@ -68,7 +68,7 @@ final class FocusSignalUITests: XCTestCase {
         let save = app.buttons["saveRatings"]
         for _ in 0..<3 where !save.isHittable { app.swipeUp() }
         save.tap()
-        XCTAssertEqual(save.label, "Update Ratings")
+        XCTAssertEqual(save.label, "Update Feedback")
         app.terminate()
         app.launchArguments = ["--ui-testing"]
         app.launch()
@@ -77,7 +77,7 @@ final class FocusSignalUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("100%"))
         let updatedSave = app.buttons["saveRatings"]
         for _ in 0..<8 where !updatedSave.isHittable { app.swipeUp() }
-        XCTAssertEqual(updatedSave.label, "Update Ratings")
+        XCTAssertEqual(updatedSave.label, "Update Feedback")
     }
 
     func testContinueExemptionSurvivesRelaunchAndOtherAppCanTrigger() {
@@ -113,6 +113,11 @@ final class FocusSignalUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Session results"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("—"))
         XCTAssertTrue(app.descendants(matching: .any)["results.continue"].label.contains("—"))
+        let taskReturn = app.descendants(matching: .any)["taskReturnPicker"]
+        let endReason = app.descendants(matching: .any)["endReasonPicker"]
+        for _ in 0..<8 where !endReason.exists { app.swipeUp() }
+        XCTAssertTrue(taskReturn.waitForExistence(timeout: 5))
+        XCTAssertTrue(endReason.exists)
     }
 
     func testPastSessionRowImmediatelyOpensResults() {

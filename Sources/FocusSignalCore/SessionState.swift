@@ -204,10 +204,19 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         return true
     }
 
-    public mutating func rate(sessionID: UUID, usefulness: Int, annoyance: Int) throws {
+    public mutating func rate(sessionID: UUID, usefulness: Int, annoyance: Int,
+                              endReason: SessionEndReason? = nil,
+                              returnedToTask: TaskReturnReport? = nil) throws {
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }), sessions[index].status != .active else {
             throw FocusError.invalidRating
         }
-        sessions[index].ratings = try SessionRatings(usefulness: usefulness, annoyance: annoyance)
+        let ratings = try SessionRatings(usefulness: usefulness, annoyance: annoyance,
+                                         returnedToTask: returnedToTask)
+        if endReason != nil, let endedAt = sessions[index].endedAt,
+           endedAt >= sessions[index].scheduledEnd {
+            throw FocusError.invalidRating
+        }
+        sessions[index].endReason = endReason
+        sessions[index].ratings = ratings
     }
 }

@@ -249,6 +249,7 @@ xcuserdata/
 *.keychain-db
 /Secrets/
 /secrets/
+/dashboard/node_modules/
 
 # Local session data and exports (keep source fixtures outside these folders)
 /LocalData/

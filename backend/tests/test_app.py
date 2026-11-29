@@ -11,6 +11,16 @@ class APITests(unittest.TestCase):
  def setUp(self):
   self.c=create_app(dict(TESTING=True,SUPABASE_URL='https://example.supabase.co',SUPABASE_SERVER_KEY='server',ADMIN_USER_IDS=U)).test_client();self.h={'Authorization':'Bearer participant'}
  def test_health(self): self.assertEqual(self.c.get('/health').json,dict(service='FocusSignal',status='ok'))
+ def test_dashboard_shell_and_built_assets(self):
+  r=self.c.get('/'); self.assertEqual(r.status_code,200); self.assertIn(b'FocusSignal',r.data)
+  import re
+  scripts=re.findall(rb'src="([^"]+\.js)"',r.data); self.assertTrue(scripts)
+  styles=re.findall(rb'href="([^"]+\.css)"',r.data); self.assertTrue(styles)
+  asset=self.c.get(scripts[0].decode()); style=self.c.get(styles[0].decode())
+  self.assertEqual(asset.status_code,200); self.assertEqual(style.status_code,200)
+  self.assertIn("style-src-attr 'unsafe-inline'",r.headers['Content-Security-Policy'])
+  self.assertIn("script-src 'self'",r.headers['Content-Security-Policy'])
+  asset.close(); style.close(); r.close()
  @patch('app.requests.request')
  def test_missing_auth(self,m):
   self.assertEqual(self.c.get('/api/sessions').status_code,401);m.assert_not_called()
@@ -46,3 +56,17 @@ class APITests(unittest.TestCase):
   r=metrics(sample()['session'],datetime.fromisoformat('2026-11-27T12:05:00+00:00'));self.assertEqual(r['no_reopen_observed'],1);self.assertEqual(r['reopen_rate'],0)
  def test_ended_cuts_observation(self):
   s=sample()['session'];s.update(status='completed',endedAt='2026-11-27T12:02:00Z');self.assertEqual(metrics(s,datetime.fromisoformat('2026-11-27T12:10:00+00:00'))['incomplete_followup'],1)
+ def test_feedback_and_early_end_metrics(self):
+  s=sample()['session'];s.update(status='completed',endedAt='2026-11-27T12:02:00Z',endReason='neededBreak',ratings={'usefulness':4,'annoyance':2,'returnedToTask':'partly'})
+  r=metrics(s,datetime.fromisoformat('2026-11-27T12:10:00+00:00'))
+  self.assertTrue(r['ended_early']);self.assertEqual(r['end_reason'],'neededBreak');self.assertEqual(r['returned_to_task'],'partly')
+ def test_optional_feedback_does_not_break_older_uploads(self):
+  s=sample()['session'];r=metrics(s,datetime.fromisoformat('2026-11-27T12:02:00+00:00'))
+  self.assertFalse(r['ended_early']);self.assertIsNone(r['end_reason']);self.assertIsNone(r['returned_to_task'])
+ @patch('app.requests.request')
+ def test_admin_results_expose_feedback_and_early_end(self,m):
+  s=sample()['session'];s.update(status='completed',endedAt='2026-11-27T12:02:00Z',endReason='neededBreak',ratings={'usefulness':4,'annoyance':2,'returnedToTask':'partly'})
+  m.side_effect=[reply({'id':U}),reply([dict(id=S,revision=2,session_data=s,observed_at='2026-11-27T12:10:00Z')])]
+  r=self.c.get('/api/admin/sessions',headers=self.h)
+  self.assertEqual(r.status_code,200);row=r.json['sessions'][0]
+  self.assertTrue(row['ended_early']);self.assertEqual(row['end_reason'],'neededBreak');self.assertEqual(row['returned_to_task'],'partly')

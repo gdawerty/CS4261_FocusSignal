@@ -56,12 +56,14 @@ public final class SupabaseManager: ObservableObject {
         let scheduledEnd: Date
         let endedAt: Date?
         let status: SessionStatus
+        let endReason: SessionEndReason?
         let triggers: [StudyTrigger]
         let decisions: [StudyDecision]
         let ratings: SessionRatings?
         init(_ s: FocusSession) {
             id=s.id; participantCode=s.participantCode; mode=s.mode; experimentCondition=s.experimentCondition
-            startedAt=s.startedAt; scheduledEnd=s.scheduledEnd; endedAt=s.endedAt; status=s.status; ratings=s.ratings
+            startedAt=s.startedAt; scheduledEnd=s.scheduledEnd; endedAt=s.endedAt; status=s.status
+            endReason=s.endReason; ratings=s.ratings
             triggers=s.triggers.map(StudyTrigger.init); decisions=s.decisions.map(StudyDecision.init)
         }
     }

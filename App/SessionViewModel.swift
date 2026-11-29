@@ -222,10 +222,14 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
-    func rate(sessionID: UUID, usefulness: Int, annoyance: Int) {
+    func rate(sessionID: UUID, usefulness: Int, annoyance: Int,
+              endReason: SessionEndReason?, returnedToTask: TaskReturnReport?) {
         guard let runtime else { return }
         let saved = perform {
-            try runtime.mutate { try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance) }
+            try runtime.mutate {
+                try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance,
+                            endReason: endReason, returnedToTask: returnedToTask)
+            }
             database = try runtime.store.read()
         }
         guard saved, !isUITesting else { return }

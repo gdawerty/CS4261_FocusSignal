@@ -377,6 +377,29 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(state.sessions[0].ratings?.usefulness, 5)
     }
 
+    func testEndReasonCannotBeAddedToOnScheduleSession() throws {
+        var state = try makeSession()
+        let id = try XCTUnwrap(state.activeSession?.id)
+        let session = try XCTUnwrap(state.activeSession)
+        state.end(sessionID: id, at: session.scheduledEnd)
+        XCTAssertThrowsError(try state.rate(sessionID: id, usefulness: 4, annoyance: 2,
+                                             endReason: .neededBreak, returnedToTask: .yes))
+    }
+
+    func testPostSessionFeedbackRoundTripsInLocalSessionStoreModel() throws {
+        var state = try makeSession()
+        let id = try XCTUnwrap(state.activeSession?.id)
+        state.end(sessionID: id, at: now.addingTimeInterval(60))
+        try state.rate(sessionID: id, usefulness: 4, annoyance: 2,
+                       endReason: .lostFocus, returnedToTask: .yes)
+
+        let encoded = try JSONEncoder().encode(state)
+        let restored = try JSONDecoder().decode(SessionDatabase.self, from: encoded)
+        let session = try XCTUnwrap(restored.sessions.first)
+        XCTAssertEqual(session.endReason, .lostFocus)
+        XCTAssertEqual(session.ratings?.returnedToTask, .yes)
+    }
+
     func testContinueReasonIsStoredAndGoBackDoesNotRecordAReason() throws {
         var state = try makeSession()
         let id = try XCTUnwrap(state.activeSession?.id)

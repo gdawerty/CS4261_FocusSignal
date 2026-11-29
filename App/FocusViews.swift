@@ -500,6 +500,8 @@ private struct SessionResultsView: View {
     let sessionID: UUID
     @State private var usefulness = 3
     @State private var annoyance = 3
+    @State private var endReason = ""
+    @State private var returnedToTask = ""
     func percentage(_ fraction: Double?) -> String { fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—" }
 
     var body: some View {
@@ -523,7 +525,6 @@ private struct SessionResultsView: View {
             Section {
                 Text(session.title).font(.title.bold())
                 Text("\(session.mode == .simulated ? "Demo" : session.mode == .shortcuts ? "Shortcuts" : "Device") · \(session.status.rawValue.capitalized)")
-                Text("These results measure your choices, not whether you returned to studying.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Session results") {
                 LabeledContent("Trigger condition", value: session.experimentCondition?.title ?? "Not assigned")
@@ -598,12 +599,32 @@ private struct SessionResultsView: View {
                 Text("The CSV contains a row per intervention, plus a summary row for sessions with no interventions. Share it with AirDrop or save it to Files.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Your feedback · 1 low, 5 high") {
+            Section("Post-session feedback") {
                 Picker("Usefulness", selection: $usefulness) { ForEach(1...5, id: \.self) { Text("\($0)").tag($0) } }
                 Picker("Annoyance", selection: $annoyance) { ForEach(1...5, id: \.self) { Text("\($0)").tag($0) } }
-                Button(session.ratings == nil ? "Save Ratings" : "Update Ratings") { model.rate(sessionID: session.id, usefulness: usefulness, annoyance: annoyance) }
+                Picker("Did you return to your intended task?", selection: $returnedToTask) {
+                    Text("Prefer not to answer").tag("")
+                    ForEach(TaskReturnReport.allCases, id: \.self) { answer in
+                        Text(answer.title).tag(answer.rawValue)
+                    }
+                }.accessibilityIdentifier("taskReturnPicker")
+                if let endedAt = session.endedAt, endedAt < session.scheduledEnd {
+                    Picker("Why did you end early?", selection: $endReason) {
+                        Text("Prefer not to answer").tag("")
+                        ForEach(SessionEndReason.allCases, id: \.self) { reason in
+                            Text(reason.title).tag(reason.rawValue)
+                        }
+                    }.accessibilityIdentifier("endReasonPicker")
+                }
+                Text("Task return and early-ending reasons are optional self-reports.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button(session.ratings == nil ? "Save Feedback" : "Update Feedback") {
+                    model.rate(sessionID: session.id, usefulness: usefulness, annoyance: annoyance,
+                               endReason: SessionEndReason(rawValue: endReason),
+                               returnedToTask: TaskReturnReport(rawValue: returnedToTask))
+                }
                     .accessibilityIdentifier("saveRatings")
-                if session.ratings != nil { Text("Ratings saved on this device.").accessibilityIdentifier("ratingsSaved") }
+                if session.ratings != nil { Text("Feedback saved on this device.").accessibilityIdentifier("ratingsSaved") }
             }
             Button("Done") {
                 if model.presentedResultsID == session.id {
@@ -618,6 +639,8 @@ private struct SessionResultsView: View {
         .onAppear {
             usefulness = session.ratings?.usefulness ?? 3
             annoyance = session.ratings?.annoyance ?? 3
+            endReason = session.endReason?.rawValue ?? ""
+            returnedToTask = session.ratings?.returnedToTask?.rawValue ?? ""
         }
     }
 }
@@ -687,7 +710,7 @@ private struct StudyAccountView: View {
                 Text(cloud.message).font(.caption)
             }
             Section("Study consent") {
-                Text("Study sessions upload timing, intervention decisions, intent responses, reopening observations, ratings, and your participant code to the study team through Azure. Your account identifies which sessions you own. App content, app tokens, and return URLs are not uploaded. Offline records upload when this app is opened and connected. Contact the study team to request deletion of uploaded records.")
+                Text("Study sessions upload timing, intervention decisions, intent responses, reopening observations, usefulness and annoyance ratings, optional reasons for ending early, optional task-return feedback, and your participant code to the study team through Azure. Your account identifies which sessions you own. App content, app tokens, and return URLs are not uploaded. Offline records upload when this app is opened and connected. Contact the study team to request deletion of uploaded records.")
                 Toggle("I consent to upload new study sessions", isOn: $model.studyConsent).disabled(model.active != nil)
                 Text("Consent applies to new sessions. End the current session before changing accounts or consent. Earlier local sessions are not uploaded automatically.").font(.caption)
             }

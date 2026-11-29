@@ -62,7 +62,9 @@ def create_app(config=None):
         r.headers['Cache-Control'] = 'no-store'
         r.headers['X-Content-Type-Options'] = 'nosniff'
         r.headers['Referrer-Policy'] = 'no-referrer'
-        r.headers['Content-Security-Policy'] = "default-src 'self'; connect-src 'self' https://*.supabase.co; script-src 'self'; style-src 'self'; frame-ancestors 'none'"
+        # The dashboard sets numeric inline style attributes for chart bar sizes only.
+        # Keep scripts self-hosted while permitting those data-derived visual widths.
+        r.headers['Content-Security-Policy'] = "default-src 'self'; connect-src 'self' https://*.supabase.co; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; frame-ancestors 'none'"
         if app.config['DASHBOARD_ORIGIN'] and request.headers.get('Origin') == app.config['DASHBOARD_ORIGIN']:
             r.headers['Access-Control-Allow-Origin'] = app.config['DASHBOARD_ORIGIN']
             r.headers['Vary'] = 'Origin'

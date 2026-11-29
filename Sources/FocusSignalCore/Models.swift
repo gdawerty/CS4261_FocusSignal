@@ -190,6 +190,37 @@ public enum ContinueReason: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum SessionEndReason: String, Codable, CaseIterable, Sendable {
+    case completedGoal
+    case neededBreak
+    case lostFocus
+    case technicalIssue
+    case other
+
+    public var title: String {
+        switch self {
+        case .completedGoal: return "Finished what I planned"
+        case .neededBreak: return "Needed a break"
+        case .lostFocus: return "Lost focus"
+        case .technicalIssue: return "Technical issue"
+        case .other: return "Other"
+        }
+    }
+}
+
+public enum TaskReturnReport: String, Codable, CaseIterable, Sendable {
+    case yes, partly, no, unsure
+
+    public var title: String {
+        switch self {
+        case .yes: return "Yes"
+        case .partly: return "Partly"
+        case .no: return "No"
+        case .unsure: return "Not sure"
+        }
+    }
+}
+
 public enum TriggerKind: String, Codable, Sendable {
     case repeatedAttempts, manual, usageThreshold
 }
@@ -303,12 +334,14 @@ public struct DecisionRecord: Codable, Equatable, Identifiable, Sendable {
 public struct SessionRatings: Codable, Equatable, Sendable {
     public var usefulness: Int
     public var annoyance: Int
-    public init(usefulness: Int, annoyance: Int) throws {
+    public var returnedToTask: TaskReturnReport?
+    public init(usefulness: Int, annoyance: Int, returnedToTask: TaskReturnReport? = nil) throws {
         guard (1...5).contains(usefulness), (1...5).contains(annoyance) else {
             throw FocusError.invalidRating
         }
         self.usefulness = usefulness
         self.annoyance = annoyance
+        self.returnedToTask = returnedToTask
     }
 }
 
@@ -325,6 +358,7 @@ public struct FocusSession: Codable, Equatable, Identifiable, Sendable {
     public var scheduledEnd: Date
     public var endedAt: Date?
     public var status: SessionStatus = .active
+    public var endReason: SessionEndReason? = nil
     public var apps: [SelectedApp]
     public var allowedAppIDs: Set<String> = []
     public var attemptTimes: [Date] = []

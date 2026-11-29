@@ -48,7 +48,7 @@ TestFlight/App Store distribution requires Apple's separate Family Controls appr
 | Part | Location | Responsibility |
 |---|---|---|
 | 1. Session rules and persistence | `Sources/FocusSignalCore/` | Selection filtering, triggers, decisions, expiry, metrics, cross-process transactions |
-| 2. SwiftUI app | `App/` | Setup, active session, demo intervention, developer panel, results, ratings, history |
+| 2. SwiftUI app | `App/` | Setup, active session, demo intervention, developer panel, results, participant feedback, history |
 | 3. Screen Time integration | `Shared/ScreenTimeRuntime.swift` | Individual authorization checks, token encoding, absolute schedules, registration and cleanup |
 | 4. Extensions | `Extensions/` | Threshold callback, shield appearance, Go Back/Continue |
 | 5. Shortcuts bridge | `App/`, `Sources/FocusSignalCore/`, `Config/FocusSignalShortcutDemo-Info.plist` | Validated alias URLs, event counting, and a no-Family-Controls app target |
@@ -87,7 +87,7 @@ The GitHub Actions workflow runs project validation, core tests, and simulator U
 
 The app stores up to 50 sessions in a JSON file in the App Group container. Simulator/demo fallback storage uses the app's Application Support container. Neither path is inside this repository. The store serializes complete read/modify/write transactions with a separate `flock` lock file and replaces data atomically. Shield updates run under the same lock so a session-end operation cannot race with an old callback and leave stale restrictions.
 
-The storage directory is excluded from device backups, and on iOS files use protection until the first device unlock after restart. Completed sessions retain random local app aliases, decisions, and ratings; opaque application tokens are discarded. No app content, bundle identifiers, or token bytes are displayed in event logs. The iOS app uses Supabase Auth for sign-in and sends consented study sessions through the authenticated Azure API, with a persistent local upload queue. The API stores sanitized records in Supabase and serves an authenticated team dashboard. See `backend/README.md` for the required migration, cloud settings, rollout and live verification steps.
+The storage directory is excluded from device backups, and on iOS files use protection until the first device unlock after restart. Completed sessions retain random local app aliases, decisions, ratings, optional reasons for early ending, and optional task-return feedback; opaque application tokens are discarded. No app content, bundle identifiers, or token bytes are displayed in event logs. The iOS app uses Supabase Auth for sign-in and sends consented study sessions through the authenticated Azure API, with a persistent local upload queue. The API stores sanitized records in Supabase and serves an authenticated team dashboard. See `backend/README.md` for the required migration, cloud settings, rollout and live verification steps.
 
 **Delete All Local Data** removes session history and clears FocusSignal restrictions. Corrupt data is reported and preserved until an explicit reset. This is local prototype storage, not a claim of cryptographic anonymity.
 

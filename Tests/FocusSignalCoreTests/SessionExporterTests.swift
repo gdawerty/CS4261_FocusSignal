@@ -15,7 +15,8 @@ final class SessionExporterTests: XCTestCase {
         XCTAssertTrue(database.decide(sessionID: sessionID, appID: "feed", triggerID: trigger.id,
                                       decision: .goBack, at: start.addingTimeInterval(1)))
         database.end(sessionID: sessionID, at: start.addingTimeInterval(181))
-        try database.rate(sessionID: sessionID, usefulness: 5, annoyance: 2)
+        try database.rate(sessionID: sessionID, usefulness: 5, annoyance: 2,
+                          endReason: .neededBreak, returnedToTask: .partly)
 
         let csv = SessionCSVExporter.csv(sessions: database.sessions)
         let lines = csv.components(separatedBy: "\r\n").filter { !$0.isEmpty }
@@ -30,7 +31,7 @@ final class SessionExporterTests: XCTestCase {
         XCTAssertTrue(lines[1].contains("no_reopen_observed"))
         XCTAssertTrue(lines[1].contains("true"))
         XCTAssertTrue(lines[1].contains("1.0"))
-        XCTAssertTrue(lines[1].hasSuffix(",5,2"))
+        XCTAssertTrue(lines[1].hasSuffix(",5,2,neededBreak,partly"))
     }
 
     func testCSVIncludesSessionsWithoutInterventionsAndProtectsFormulaCells() throws {
