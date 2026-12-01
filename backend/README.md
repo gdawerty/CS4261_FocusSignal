@@ -161,8 +161,9 @@ Before deploying this revision, run `migrations/002_participant_codes.sql` in Su
 SQL Editor after migration 001. No new Azure settings are needed. This creates a
 private account-to-code mapping and backfills existing `study_sessions` with the
 same random code for each owner. Manual labels in cloud records are replaced;
-old downloaded CSVs and local history labels are not rewritten. Keep a secure
-pre-migration export if those old labels are needed to reconcile research notes.
+old downloaded CSVs and local history labels are not rewritten. Original cloud labels are retained in the private `study_participant_legacy_codes`
+table for reconciling earlier research notes and exports. This table is not exposed
+to participants or dashboard clients.
 
 `GET /api/participant` returns `{"participant_code":"P-..."}` for the signed-in
 account only. Both the API and save RPC override client-supplied participant codes.
@@ -183,3 +184,8 @@ Run `tests/database_smoke.sql` after both migrations (all test changes roll back
 Verify two accounts get different codes, repeat sign-in gets the same code, and new
 phone sessions match the code shown in the dashboard. No manual participant entry
 is needed in the updated app.
+
+Database regression checks run in CI against an isolated PostgreSQL instance, including
+legacy uploads, migration reruns, preserved events/ratings and idempotent retries.
+Never run `tests/migration_regression.sql` against a real Supabase project: it creates
+a minimal fake Auth schema specifically for a disposable test database.

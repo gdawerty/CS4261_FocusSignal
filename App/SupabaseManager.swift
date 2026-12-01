@@ -20,6 +20,7 @@ public final class SupabaseManager: ObservableObject {
         if userID == owner { participantCode = code }
     }
     private struct Participant: Decodable { let participant_code: String }
+    private struct UploadReceipt: Decodable { let participant_code: String? }
     func fetchParticipantCode() async {
         guard let owner = userID else { return }
         do {
@@ -199,8 +200,8 @@ public final class SupabaseManager: ObservableObject {
             guard let entry=queue[id], let body=entry.body else { break }
             do {
                 let response = try await request("api/sessions/\(id.uuidString)",method:"PUT",body:body)
-                let profile = try decoder.decode(Participant.self, from: response)
-                rememberCode(profile.participant_code, owner: owner)
+                let receipt = try decoder.decode(UploadReceipt.self, from: response)
+                if let code = receipt.participant_code { rememberCode(code, owner: owner) }
                 if var latest=queue[id] {
                     latest.acknowledged=max(latest.acknowledged,entry.revision)
                     queue[id]=latest

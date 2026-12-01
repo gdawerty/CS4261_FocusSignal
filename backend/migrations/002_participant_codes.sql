@@ -22,6 +22,21 @@ end $$;
 revoke all on function public.study_participant_code(uuid) from public, anon, authenticated;
 grant execute on function public.study_participant_code(uuid) to service_role;
 
+-- Preserve original research labels privately for reconciling older exports/notes.
+create table if not exists public.study_participant_legacy_codes (
+ session_id uuid primary key references public.study_sessions(id) on delete cascade,
+ participant_code text not null
+);
+alter table public.study_participant_legacy_codes enable row level security;
+revoke all on public.study_participant_legacy_codes from public, anon, authenticated;
+grant select on public.study_participant_legacy_codes to service_role;
+insert into public.study_participant_legacy_codes(session_id, participant_code)
+select s.id, s.session_data->>'participantCode' from public.study_sessions s
+where s.session_data->>'participantCode' is not null
+and not exists(select 1 from public.study_participants p
+ where p.owner_id=s.owner_id and p.participant_code=s.session_data->>'participantCode')
+on conflict(session_id) do nothing;
+
 -- Assign one random, persistent code per existing account, including legacy labels.
 insert into public.study_participants(owner_id)
 select distinct owner_id from public.study_sessions on conflict(owner_id) do nothing;
@@ -51,7 +66,7 @@ begin
    update public.study_sessions set revision=p_revision, session_data=p_data,
      observed_at=p_observed_at, updated_at=now() where id=p_id;
  else
-   insert into public.study_sessions values(p_id,p_owner,p_revision,p_consent_version,p_consent_at,p_data,p_observed_at,now());
+   insert into public.study_sessions(id, owner_id, revision, consent_version, consent_at, session_data, observed_at, updated_at) values(p_id,p_owner,p_revision,p_consent_version,p_consent_at,p_data,p_observed_at,now());
  end if;
  return 'saved';
 end $$;
