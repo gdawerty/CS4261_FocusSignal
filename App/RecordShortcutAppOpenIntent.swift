@@ -27,8 +27,13 @@ struct RecordShortcutAppOpenIntent: AppIntent {
 
         let runtime = try ScreenTimeRuntime()
         let now = Date()
+        // Existing automations remain valid: their Return URL parameter is still accepted
+        // as a fallback. A URL saved against this alias in Manage Distracting Apps wins.
+        let returnURLFromProfile = (try? ShortcutAppProfileStore(directory: runtime.store.directory).read())?
+            .effectiveReturnURL(for: appAlias, automationValue: returnURL)
+        let resolvedReturnURL = returnURLFromProfile ?? ShortcutReturnURL.canonicalString(returnURL) ?? ""
         let shouldIntervene = try runtime.mutate(at: now) { state -> Bool in
-            state.recordShortcutOpen(appID: appAlias, returnURL: returnURL, at: now) != nil
+            state.recordShortcutOpen(appID: appAlias, returnURL: resolvedReturnURL, at: now) != nil
         }
 
         return .result(value: shouldIntervene)

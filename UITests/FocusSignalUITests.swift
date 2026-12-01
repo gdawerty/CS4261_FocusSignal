@@ -73,8 +73,10 @@ final class FocusSignalUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--ui-testing"]
         app.launch()
-        XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Studying").firstMatch.waitForExistence(timeout: 5))
-        app.buttons.containing(.staticText, identifier: "Studying").firstMatch.tap()
+        let recentSession = app.buttons.containing(.staticText, identifier: "Studying").firstMatch
+        for _ in 0..<5 where !recentSession.exists { app.swipeUp() }
+        XCTAssertTrue(recentSession.waitForExistence(timeout: 5))
+        recentSession.tap()
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("100%"))
         let updatedSave = app.buttons["saveRatings"]
         for _ in 0..<8 where !updatedSave.isHittable { app.swipeUp() }
@@ -147,6 +149,45 @@ final class FocusSignalUITests: XCTestCase {
         let resultsDone = app.buttons["resultsDone"]
         for _ in 0..<8 where !resultsDone.isHittable { app.swipeUp() }
         XCTAssertTrue(resultsDone.isHittable)
+    }
+
+    func testManagedPresetPersistsAndItsSelectedAliasProducesTestEvents() {
+        let manage = app.buttons["manageDistractingApps"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        manage.tap()
+
+        let addMenu = app.buttons["addAppProfile"]
+        XCTAssertTrue(addMenu.waitForExistence(timeout: 5))
+        addMenu.tap()
+        let instagramPreset = app.buttons["Instagram"]
+        XCTAssertTrue(instagramPreset.waitForExistence(timeout: 5))
+        instagramPreset.tap()
+        XCTAssertTrue(app.buttons["appProfile.edit.instagram"].waitForExistence(timeout: 5))
+
+        // Profiles are stored separately from sessions and survive normal relaunches.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        app.buttons["manageDistractingApps"].tap()
+        XCTAssertTrue(app.buttons["appProfile.edit.instagram"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.buttons["setupSession"].tap()
+        let instagramSelection = app.switches["setupApp.instagram"]
+        for _ in 0..<5 where !instagramSelection.isHittable { app.swipeUp() }
+        XCTAssertTrue(instagramSelection.waitForExistence(timeout: 5))
+        XCTAssertEqual(instagramSelection.value as? String, "1", "New profiles are selected by default")
+        let start = app.buttons["startFocusSession"]
+        for _ in 0..<5 where !start.isHittable { app.swipeUp() }
+        start.tap()
+        XCTAssertTrue(app.staticTexts["activeSession"].waitForExistence(timeout: 5))
+
+        openTestingPanel()
+        let instagramEvent = app.buttons["simulate.instagram"]
+        XCTAssertTrue(instagramEvent.waitForExistence(timeout: 5))
+        instagramEvent.tap()
+        XCTAssertTrue(app.staticTexts["attemptCount"].label.contains("1"))
     }
 
     func testShortcutURLEventsOpenFrictionAtConfiguredThreshold() {

@@ -11,16 +11,18 @@ final class SessionViewModel: ObservableObject {
     @Published var demoFeedback = ""
     @Published var isAuthorizing = false
     @Published var studyConsent = false
+    @Published private(set) var appProfiles = ShortcutAppProfileCatalog.compatibilityDefaults
     private var runtime: ScreenTimeRuntime?
+    private var appProfileStore: ShortcutAppProfileStore?
     private var refreshCount = 0
 
-    static let demoApps = [(id: "video", name: "Video app"), (id: "feed", name: "Social feed"), (id: "forum", name: "Forum app")]
     var active: FocusSession? { database.activeSession }
     var canMonitor: Bool { runtime?.canMonitor == true }
     var isShortcutDemoBuild: Bool { ScreenTimeRuntime.isShortcutDemoBuild }
     var isReady: Bool { runtime != nil }
     var allowsDeveloperConditionOverride: Bool { isUITesting }
     var results: FocusSession? { database.sessions.first { $0.id == presentedResultsID } }
+    var selectedAppAliases: Set<String> { Set(appProfiles.selectedProfiles.map(\.alias)) }
     private var isUITesting: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--ui-testing")
@@ -38,15 +40,55 @@ final class SessionViewModel: ObservableObject {
         do {
             let runtime = try ScreenTimeRuntime()
             self.runtime = runtime
+            let profileStore = try ShortcutAppProfileStore(directory: runtime.store.directory)
+            self.appProfileStore = profileStore
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-reset") && ProcessInfo.processInfo.arguments.contains("--ui-testing") {
                 try runtime.deleteAll()
+                try profileStore.reset()
             }
             #endif
+            do { appProfiles = try profileStore.read() }
+            catch { errorMessage = error.localizedDescription }
             try runtime.reconcile()
             database = try runtime.store.read()
         } catch { errorMessage = error.localizedDescription }
         fetchFromCloud()
+    }
+
+    func updateAppProfiles(_ change: (inout ShortcutAppProfileCatalog) throws -> Void) throws {
+        guard let appProfileStore else { throw FocusError.corruptStore }
+        appProfiles = try appProfileStore.update(change)
+    }
+
+    func addAppPreset(_ preset: ShortcutAppPreset) throws {
+        try updateAppProfiles { try $0.addPreset(preset) }
+    }
+
+    @discardableResult
+    func addCustomApp(displayName: String, returnURL: String?) throws -> String {
+        var createdAlias: String?
+        try updateAppProfiles { createdAlias = try $0.addCustom(displayName: displayName, returnURL: returnURL) }
+        guard let createdAlias else { throw ShortcutAppProfileError.corruptStore }
+        return createdAlias
+    }
+
+    func editAppProfile(alias: String, displayName: String, isEnabled: Bool, returnURL: String?) throws {
+        try updateAppProfiles {
+            try $0.update(alias: alias, displayName: displayName, isEnabled: isEnabled, returnURL: returnURL)
+        }
+    }
+
+    func setAppEnabled(_ enabled: Bool, alias: String) throws {
+        try updateAppProfiles { try $0.setEnabled(enabled, for: alias) }
+    }
+
+    func setAppSelected(_ selected: Bool, alias: String) throws {
+        try updateAppProfiles { try $0.setSelected(selected, for: alias) }
+    }
+
+    func deleteAppProfile(alias: String) throws {
+        try updateAppProfiles { $0.delete(alias: alias) }
     }
 
     func refresh(force: Bool = false) {
