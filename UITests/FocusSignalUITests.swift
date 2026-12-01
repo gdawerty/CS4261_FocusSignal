@@ -26,6 +26,7 @@ final class FocusSignalUITests: XCTestCase {
         let mode = app.segmentedControls["sessionMode"]
         XCTAssertTrue(mode.waitForExistence(timeout: 5))
         mode.buttons["Shortcuts"].tap()
+        XCTAssertFalse(app.textFields["participantCode"].exists, "Participant codes must not be entered manually")
         let start = app.buttons["startFocusSession"]
         for _ in 0..<5 where !start.isHittable { app.swipeUp() }
         XCTAssertTrue(start.isHittable)

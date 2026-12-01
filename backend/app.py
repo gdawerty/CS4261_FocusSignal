@@ -84,6 +84,19 @@ def create_app(config=None):
     def auth_config():
         return jsonify(url=app.config['SUPABASE_URL'], key=app.config['SUPABASE_PUBLISHABLE_KEY'])
 
+    def participant_code():
+        r = upstream('/rest/v1/rpc/study_participant_code', method='POST', json={'p_owner': g.user_id})
+        if r.status_code != 200: raise UpstreamError()
+        code = r.json()
+        if not isinstance(code, str) or not code.startswith('P-') or len(code) != 34:
+            raise UpstreamError()
+        return code
+
+    @app.route('/api/participant', methods=['GET', 'OPTIONS'])
+    def participant():
+        if request.method == 'OPTIONS': return '', 204
+        return jsonify(participant_code=participant_code())
+
     @app.route('/api/sessions/<uuid:session_id>', methods=['PUT','OPTIONS'])
     def save(session_id):
         if request.method == 'OPTIONS': return '',204
@@ -92,6 +105,8 @@ def create_app(config=None):
             if upload.session.id != session_id: raise ValueError()
         except (ValidationError, ValueError, TypeError):
             return jsonify(error='invalid_session'),400
+        code = participant_code()
+        upload.session.participantCode = code
         r = upstream('/rest/v1/rpc/save_study_session', method='POST', json={
             'p_id':str(session_id), 'p_owner':g.user_id, 'p_revision':upload.revision,
             'p_consent_version':upload.consent_version, 'p_consent_at':upload.consent_at.isoformat(),
@@ -102,7 +117,7 @@ def create_app(config=None):
         if result == 'forbidden': return jsonify(error='forbidden'),403
         if result == 'conflict': return jsonify(error='revision_conflict'),409
         if result not in ('saved','duplicate'): raise UpstreamError()
-        return jsonify(status=result, revision=upload.revision)
+        return jsonify(status=result, revision=upload.revision, participant_code=code)
 
     def records(admin=False):
         try:

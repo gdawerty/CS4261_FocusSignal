@@ -153,3 +153,33 @@ old healthy instance cannot falsely satisfy the deployment check.
 
 Do not deploy the small source-only ZIP from previous workflow runs. Launch a new
 workflow run from the updated branch. No service credentials are included in the ZIP.
+
+
+## Automatic participant codes (migration 002)
+
+Before deploying this revision, run `migrations/002_participant_codes.sql` in Supabase
+SQL Editor after migration 001. No new Azure settings are needed. This creates a
+private account-to-code mapping and backfills existing `study_sessions` with the
+same random code for each owner. Manual labels in cloud records are replaced;
+old downloaded CSVs and local history labels are not rewritten. Keep a secure
+pre-migration export if those old labels are needed to reconcile research notes.
+
+`GET /api/participant` returns `{"participant_code":"P-..."}` for the signed-in
+account only. Both the API and save RPC override client-supplied participant codes.
+The code persists in the database across sessions, devices, sign-outs and deployments;
+it is pseudonymous, not anonymous. The dashboard needs no change: its existing
+`participant_code` field now contains the assigned code. Existing upload revisions
+remain valid, including retries from older clients with manual codes.
+
+The iPhone displays the code read-only in Study account and caches it by account for
+offline starts. First enrollment needs an online code fetch; if it fails, use Get study
+code or Retry uploads after reconnecting. Switching accounts never reuses the other
+account's cached code. New local sessions use the assigned code. Old local records
+keep their original labels; their uploaded records use the canonical server code.
+
+Rollout: apply migration 002, deploy backend, then install the updated iOS build.
+Do not deploy the API before the migration: missing code RPC fails closed with 503.
+Run `tests/database_smoke.sql` after both migrations (all test changes roll back).
+Verify two accounts get different codes, repeat sign-in gets the same code, and new
+phone sessions match the code shown in the dashboard. No manual participant entry
+is needed in the updated app.

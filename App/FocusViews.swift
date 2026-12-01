@@ -205,7 +205,6 @@ private struct FocusSetupView: View {
     @ObservedObject private var authorization = AuthorizationCenter.shared
     @Environment(\.dismiss) private var dismiss
     @State private var title = "Studying"
-    @State private var participantCode = ""
     @State private var experimentCondition = ExperimentCondition.behaviorTriggered
     @State private var mode = ScreenTimeRuntime.isShortcutDemoBuild ? TriggerMode.shortcuts : .simulated
     @State private var configuration = SessionConfiguration()
@@ -232,11 +231,7 @@ private struct FocusSetupView: View {
             }
             if mode == .shortcuts {
                 Section("Experiment") {
-                    TextField("Participant code (e.g. P01)", text: $participantCode)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("participantCode")
-                    Text("Use a study code, not a name. Keep the same code across this participant’s sessions.")
+                    Text("Your participant code is assigned automatically to your study account.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Picker("Trigger condition", selection: $experimentCondition) {
                         ForEach(ExperimentCondition.allCases, id: \.self) { condition in
@@ -315,7 +310,6 @@ private struct FocusSetupView: View {
                 Button("Start Focus Session") {
                     if model.start(title: title, mode: mode, configuration: configuration,
                                    experimentCondition: mode == .shortcuts ? experimentCondition : nil,
-                                   participantCode: mode == .shortcuts ? participantCode : nil,
                                    selection: selection, demoAppIDs: demoAppIDs) { dismiss() }
                 }.accessibilityIdentifier("startFocusSession")
                     .disabled(mode == .simulated || mode == .shortcuts
@@ -705,6 +699,11 @@ private struct StudyAccountView: View {
                     Button("Create account") { Task { await cloud.signUp(email: email, password: password); password = "" } }
                 } else {
                     Text("Signed in")
+                    LabeledContent("Participant code", value: cloud.participantCode ?? "Awaiting connection")
+                        .accessibilityIdentifier("assignedParticipantCode")
+                    if cloud.participantCode == nil {
+                        Button("Get study code") { Task { await cloud.fetchParticipantCode() } }
+                    }
                     Button("Sign out") { Task { await cloud.signOut(); model.studyConsent = false } }.disabled(model.active != nil)
                 }
                 Text(cloud.message).font(.caption)

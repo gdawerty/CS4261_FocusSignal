@@ -72,14 +72,14 @@ final class SessionViewModel: ObservableObject {
 
     @discardableResult
     func start(title: String, mode: TriggerMode, configuration: SessionConfiguration,
-               experimentCondition: ExperimentCondition? = nil, participantCode: String? = nil,
+               experimentCondition: ExperimentCondition? = nil,
                selection: FamilyActivitySelection, demoAppIDs: Set<String>) -> Bool {
         guard let runtime else { return false }
         // UI tests exercise local focus behavior without a real account or study data.
         // This exception is compiled out of Release builds, and test sessions are not
         // enrolled in the cloud upload queue.
-        guard isUITesting || (studyConsent && SupabaseManager.shared.userID != nil) else {
-            errorMessage = "Sign in and consent to study uploads before starting a session."
+        guard isUITesting || (studyConsent && SupabaseManager.shared.userID != nil && SupabaseManager.shared.participantCode != nil) else {
+            errorMessage = "Sign in, connect to obtain your automatic study code, and consent before starting a session."
             return false
         }
         let consentAt = Date()
@@ -89,7 +89,7 @@ final class SessionViewModel: ObservableObject {
                 try SupabaseManager.shared.enroll(id: newID, consentAt: consentAt)
             }
             try runtime.start(title: title, mode: mode, configuration: configuration,
-                              experimentCondition: experimentCondition, participantCode: participantCode,
+                              experimentCondition: experimentCondition, participantCode: isUITesting ? nil : SupabaseManager.shared.participantCode,
                               selection: selection, demoAppIDs: demoAppIDs, sessionID: newID)
             presentedResultsID = nil
             demoFeedback = ""

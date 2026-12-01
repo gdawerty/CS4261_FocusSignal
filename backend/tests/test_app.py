@@ -4,6 +4,7 @@ from datetime import datetime
 from app import create_app
 from schema import metrics
 U='11111111-1111-4111-8111-111111111111';S='22222222-2222-4222-8222-222222222222';T='33333333-3333-4333-8333-333333333333';D='44444444-4444-4444-8444-444444444444'
+CODE='P-'+'a'*32
 def reply(data,status=200): return Mock(status_code=status,json=lambda:data)
 def sample():
  return dict(revision=1,consent_version='study-v1',consent_at='2026-11-27T12:00:00Z',observed_at='2026-11-27T12:02:00Z',session=dict(id=S,mode='shortcuts',startedAt='2026-11-27T12:00:00Z',scheduledEnd='2026-11-27T12:30:00Z',status='active',triggers=[dict(id=T,timestamp='2026-11-27T12:01:00Z',kind='repeatedAttempts',reportedIntent='unsure')],decisions=[dict(id=D,triggerID=T,timestamp='2026-11-27T12:01:01Z',decision='goBack',reopenObservationEndsAt='2026-11-27T12:04:01Z')]))
@@ -35,7 +36,7 @@ class APITests(unittest.TestCase):
   m.return_value=reply({'id':S});self.assertEqual(self.c.get('/api/admin/sessions',headers=self.h).status_code,403)
  @patch('app.requests.request')
  def test_verified_owner(self,m):
-  m.side_effect=[reply({'id':U}),reply('saved')];self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,200);self.assertEqual(m.call_args.kwargs['json']['p_owner'],U)
+  m.side_effect=[reply({'id':U}),reply(CODE),reply('saved')];self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,200);self.assertEqual(m.call_args.kwargs['json']['p_owner'],U)
  @patch('app.requests.request')
  def test_private_fields_and_duplicate_ids(self,m):
   for change in ('private','duplicate'):
@@ -46,7 +47,7 @@ class APITests(unittest.TestCase):
  @patch('app.requests.request')
  def test_atomic_results(self,m):
   for result,status in [('forbidden',403),('conflict',409),('duplicate',200)]:
-   m.side_effect=[reply({'id':U}),reply(result)];self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,status)
+   m.side_effect=[reply({'id':U}),reply(CODE),reply(result)];self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,status)
  @patch('app.requests.request')
  def test_failure_no_leak(self,m):
   m.return_value=reply({'secret':'hidden'},500);self.assertEqual(self.c.get('/api/sessions',headers=self.h).json,{'error':'upstream_unavailable'})
@@ -70,3 +71,27 @@ class APITests(unittest.TestCase):
   r=self.c.get('/api/admin/sessions',headers=self.h)
   self.assertEqual(r.status_code,200);row=r.json['sessions'][0]
   self.assertTrue(row['ended_early']);self.assertEqual(row['end_reason'],'neededBreak');self.assertEqual(row['returned_to_task'],'partly')
+
+ @patch('app.requests.request')
+ def test_participant_profile_uses_verified_owner(self,m):
+  m.side_effect=[reply({'id':U}),reply(CODE)]
+  r=self.c.get('/api/participant?owner_id='+S,headers=self.h)
+  self.assertEqual(r.json,{'participant_code':CODE})
+  self.assertEqual(m.call_args.kwargs['json'],{'p_owner':U})
+ @patch('app.requests.request')
+ def test_participant_requires_auth(self,m):
+  self.assertEqual(self.c.get('/api/participant').status_code,401);m.assert_not_called()
+ @patch('app.requests.request')
+ def test_client_code_is_never_authoritative(self,m):
+  for supplied in (None,'P01','another-account-code'):
+   data=sample();data['session']['participantCode']=supplied
+   m.side_effect=[reply({'id':U}),reply(CODE),reply('saved')]
+   r=self.c.put('/api/sessions/'+S,headers=self.h,json=data)
+   self.assertEqual(r.status_code,200)
+   self.assertEqual(r.json['participant_code'],CODE)
+   self.assertEqual(m.call_args.kwargs['json']['p_data']['participantCode'],CODE)
+ @patch('app.requests.request')
+ def test_missing_participant_migration_fails_closed(self,m):
+  m.side_effect=[reply({'id':U}),reply({'error':'missing rpc'},404)]
+  self.assertEqual(self.c.put('/api/sessions/'+S,headers=self.h,json=sample()).status_code,503)
+  self.assertEqual(m.call_count,2)
