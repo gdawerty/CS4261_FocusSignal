@@ -11,26 +11,32 @@ public final class SupabaseManager: ObservableObject {
         supabaseKey: "sb_publishable_VeK9MXVm71-70yb1tLyEHA_ONmoopFd")
     private let base = URL(string: "https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net")!
     @Published var userID: UUID?
-    @Published private(set) var participantCode: String?
-    private func cachedCode(for owner: UUID) -> String? {
-        UserDefaults.standard.string(forKey: "studyParticipantCode.\(owner.uuidString)")
-    }
-    private func rememberCode(_ code: String, owner: UUID) {
-        UserDefaults.standard.set(code, forKey: "studyParticipantCode.\(owner.uuidString)")
-        if userID == owner { participantCode = code }
-    }
-    private struct Participant: Decodable { let participant_code: String }
-    private struct UploadReceipt: Decodable { let participant_code: String? }
-    func fetchParticipantCode() async {
+    @Published private(set) var participantEnrollment: StudyEnrollment?
+    var participantCode: String? { participantEnrollment?.participantCode }
+    private var enrollmentCache = StudyEnrollmentCache()
+    func refreshParticipantEnrollment() async {
         guard let owner = userID else { return }
         do {
             let data = try await request("api/participant")
             guard userID == owner else { return }
-            let profile = try decoder.decode(Participant.self, from: data)
-            rememberCode(profile.participant_code, owner: owner)
+            let response = try decoder.decode(EnrollmentResponse.self, from: data)
+            guard let enrolledAt = parseTimestamp(response.enrolled_at) else { throw URLError(.cannotParseResponse) }
+            let enrollment = StudyEnrollment(ownerID: owner,
+                participantCode: response.participant_code,
+                condition: response.experiment_condition,
+                enrolledAt: enrolledAt)
+            guard enrollment.isValid else { throw URLError(.cannotParseResponse) }
+            enrollmentCache.store(enrollment)
+            participantEnrollment = enrollment
+            try persistEnrollmentCache()
         } catch {
-            if participantCode == nil { message = "Connect to finish assigning your study code, then retry uploads." }
+            if participantEnrollment == nil { message = "Connect to receive your assigned study condition before starting a study session." }
         }
+    }
+    private struct EnrollmentResponse: Decodable {
+        let participant_code: String
+        let experiment_condition: ExperimentCondition
+        let enrolled_at: String
     }
     @Published var message = "Sign in to upload study sessions."
     @Published var cloudHistory: [CloudRow] = []
@@ -39,9 +45,24 @@ public final class SupabaseManager: ObservableObject {
     private var nextRetry = Date.distantPast
     private var queue: [UUID: Entry] = [:]
     private var storageURL: URL?
+    private var enrollmentCacheURL: URL?
     private var storageReady = false
     private let encoder: JSONEncoder = { let e=JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = .sortedKeys; return e }()
     private let decoder: JSONDecoder = { let d=JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+
+    private func parseTimestamp(_ value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value)
+    }
+
+    private func persistEnrollmentCache() throws {
+        guard let enrollmentCacheURL else { throw URLError(.cannotWriteToFile) }
+        try encoder.encode(enrollmentCache).write(to: enrollmentCacheURL,
+            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 
     struct CloudRow: Decodable, Identifiable {
         let id: UUID
@@ -106,11 +127,20 @@ public final class SupabaseManager: ObservableObject {
             var excluded=directory; var values=URLResourceValues(); values.isExcludedFromBackup=true; try excluded.setResourceValues(values)
             let file=directory.appendingPathComponent("queue.json")
             if FileManager.default.fileExists(atPath: file.path) { queue=try decoder.decode([UUID:Entry].self, from: Data(contentsOf:file)) }
-            storageURL=file; storageReady=true
+            let cacheFile=directory.appendingPathComponent("enrollment-cache.json")
+            if FileManager.default.fileExists(atPath: cacheFile.path) {
+                do {
+                    enrollmentCache=try decoder.decode(StudyEnrollmentCache.self, from: Data(contentsOf:cacheFile))
+                } catch {
+                    // A bad cache should not make the local session/upload store unavailable.
+                    enrollmentCache=StudyEnrollmentCache()
+                    message="Saved assignment cache could not be read; connect to refresh your enrollment."
+                }
+            }
+            storageURL=file; enrollmentCacheURL=cacheFile; storageReady=true
             userID=client.auth.currentSession?.user.id
-            participantCode=userID.flatMap { cachedCode(for: $0) }
+            participantEnrollment=userID.flatMap { enrollmentCache.verifiedEnrollment(for:$0) }
             updateStatuses()
-            Task { await fetchParticipantCode() }
         } catch { message="Upload queue could not be read. Data is preserved; contact the study team." }
     }
     private func persist() throws {
@@ -123,7 +153,9 @@ public final class SupabaseManager: ObservableObject {
     func signIn(email: String, password: String) async {
         do {
             let session=try await client.auth.signIn(email:email,password:password)
-            userID=session.user.id; participantCode=cachedCode(for: session.user.id); updateStatuses(); message="Signed in. Study uploads use Azure."; nextRetry = .distantPast
+            userID=session.user.id
+            participantEnrollment=enrollmentCache.verifiedEnrollment(for:session.user.id)
+            updateStatuses(); message="Signed in. Study uploads use Azure."; nextRetry = .distantPast
             await flush(); await fetchHistory()
         } catch { message="Sign-in failed. Check your email, password, and connection." }
     }
@@ -133,12 +165,13 @@ public final class SupabaseManager: ObservableObject {
     }
     func signOut() async {
         guard !busy else { message="Wait for the current upload before signing out."; return }
-        do { try await client.auth.signOut(); userID=nil; participantCode=nil; cloudHistory=[]; statuses=[:]; message="Signed out. Queued data stays assigned to its original account." }
+        do { try await client.auth.signOut(); userID=nil; participantEnrollment=nil; cloudHistory=[]; statuses=[:]; message="Signed out. Queued data stays assigned to its original account." }
         catch { message="Could not sign out. Try again when connected." }
     }
     /// Called before a new study session starts; historical sessions are never auto-enrolled.
     func enroll(id: UUID, consentAt: Date) throws {
-        guard let userID, participantCode != nil else { throw URLError(.userAuthenticationRequired) }
+        guard let userID, let profile=participantEnrollment,
+              profile.ownerID == userID, profile.isValid else { throw URLError(.userAuthenticationRequired) }
         queue[id]=Entry(owner:userID,consentAt:consentAt)
         try persist(); updateStatuses()
     }
@@ -148,7 +181,7 @@ public final class SupabaseManager: ObservableObject {
             var changed=false
             for session in sessions {
                 guard var entry=queue[session.id], entry.owner == userID else { continue }
-                let dto=StudySession(session, code: cachedCode(for: entry.owner))
+                let dto=StudySession(session, code: enrollmentCache.verifiedEnrollment(for:entry.owner)?.participantCode)
                 let fingerprint=try encoder.encode(dto)
                 // Record completion of follow-up windows even if no new event is emitted.
                 let followupDue=session.decisions.contains { d in
@@ -191,7 +224,8 @@ public final class SupabaseManager: ObservableObject {
             if nextRetry <= Date() { nextRetry=Date().addingTimeInterval(30) }
         }
         nextRetry=Date().addingTimeInterval(30)
-        if participantCode == nil { await fetchParticipantCode() }
+        let hasConsentedQueuedUpload = queue.values.contains { $0.owner == owner && $0.revision > $0.acknowledged }
+        if participantEnrollment == nil && hasConsentedQueuedUpload { await refreshParticipantEnrollment() }
         var uploadedAny=false
         while let id=queue.keys.sorted(by: { $0.uuidString < $1.uuidString }).first(where: { id in
             guard let entry=queue[id] else { return false }
@@ -199,9 +233,7 @@ public final class SupabaseManager: ObservableObject {
         }) {
             guard let entry=queue[id], let body=entry.body else { break }
             do {
-                let response = try await request("api/sessions/\(id.uuidString)",method:"PUT",body:body)
-                let receipt = try decoder.decode(UploadReceipt.self, from: response)
-                if let code = receipt.participant_code { rememberCode(code, owner: owner) }
+                try await request("api/sessions/\(id.uuidString)",method:"PUT",body:body)
                 if var latest=queue[id] {
                     latest.acknowledged=max(latest.acknowledged,entry.revision)
                     queue[id]=latest

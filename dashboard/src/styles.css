@@ -71,7 +71,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .filter-heading h2 { margin: 0; font-size: 14px; letter-spacing: -.02em; }
 .filter-heading p { margin: 5px 0 0; color: #8793a5; font-size: 11px; }
 .filter-heading .text-button { margin-top: 4px; }
-.filter-grid { display: grid; grid-template-columns: 1.05fr 1.2fr 1.2fr 1fr 1fr; gap: 13px; margin-top: 18px; }
+.filter-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 13px; margin-top: 18px; }
 .filter-grid input, .filter-grid select { height: 39px; font-size: 12px; }
 .summary-line { display: flex; justify-content: space-between; gap: 16px; padding: 18px 2px 11px; color: #7b899d; font-size: 11px; }
 .summary-line strong { color: #354560; font-size: 12px; }

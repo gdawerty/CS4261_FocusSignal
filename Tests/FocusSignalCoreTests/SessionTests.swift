@@ -5,6 +5,55 @@ final class SessionTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let apps = [SelectedApp(id: "video", tokenData: Data([1])), SelectedApp(id: "feed", tokenData: Data([2]))]
 
+    func testEnrollmentCachePersistsPerAccountAndRejectsInvalidIdentity() throws {
+        let firstOwner = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
+        let secondOwner = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
+        let first = StudyEnrollment(ownerID: firstOwner, participantCode: "P-" + String(repeating: "a", count: 32),
+                                    condition: .everyOpen, enrolledAt: now)
+        let second = StudyEnrollment(ownerID: secondOwner, participantCode: "P-" + String(repeating: "b", count: 32),
+                                     condition: .behaviorTriggered, enrolledAt: now)
+        var cache = StudyEnrollmentCache()
+        cache.store(first)
+        cache.store(second)
+        XCTAssertEqual(cache.verifiedEnrollment(for: firstOwner), first)
+        XCTAssertEqual(cache.verifiedEnrollment(for: secondOwner), second)
+        XCTAssertNil(cache.verifiedEnrollment(for: UUID()))
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let restored = try decoder.decode(StudyEnrollmentCache.self, from: encoder.encode(cache))
+        XCTAssertEqual(restored.verifiedEnrollment(for: firstOwner), first)
+        XCTAssertEqual(restored.verifiedEnrollment(for: secondOwner), second)
+
+        var invalidCache = StudyEnrollmentCache()
+        invalidCache.store(StudyEnrollment(ownerID: firstOwner, participantCode: "P01",
+                                           condition: .everyOpen, enrolledAt: now))
+        XCTAssertNil(invalidCache.verifiedEnrollment(for: firstOwner))
+        cache.remove(ownerID: firstOwner)
+        XCTAssertNil(cache.verifiedEnrollment(for: firstOwner))
+        XCTAssertEqual(cache.verifiedEnrollment(for: secondOwner), second)
+    }
+
+    func testLocalSimulatedSessionsCanExerciseBothConditions() throws {
+        var everyOpen = SessionDatabase()
+        try everyOpen.start(title: "Local test", mode: .simulated, configuration: .init(),
+                            experimentCondition: .everyOpen, apps: apps, at: now)
+        let everyID = try XCTUnwrap(everyOpen.activeSession?.id)
+        XCTAssertEqual(everyOpen.activeSession?.experimentCondition, .everyOpen)
+        XCTAssertNotNil(everyOpen.simulateAttempt(sessionID: everyID, appID: "video", at: now))
+
+        var behavior = SessionDatabase()
+        try behavior.start(title: "Local test", mode: .simulated, configuration: .init(),
+                           experimentCondition: .behaviorTriggered, apps: apps, at: now)
+        let behaviorID = try XCTUnwrap(behavior.activeSession?.id)
+        XCTAssertEqual(behavior.activeSession?.experimentCondition, .behaviorTriggered)
+        XCTAssertNil(behavior.simulateAttempt(sessionID: behaviorID, appID: "video", at: now))
+        XCTAssertNil(behavior.simulateAttempt(sessionID: behaviorID, appID: "feed", at: now.addingTimeInterval(1)))
+        XCTAssertNotNil(behavior.simulateAttempt(sessionID: behaviorID, appID: "video", at: now.addingTimeInterval(2)))
+    }
+
     func makeSession(mode: TriggerMode = .simulated, config: SessionConfiguration = .init()) throws -> SessionDatabase {
         var state = SessionDatabase()
         try state.start(title: "Studying", mode: mode, configuration: config, apps: apps, at: now)

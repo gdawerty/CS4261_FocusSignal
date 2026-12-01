@@ -13,7 +13,16 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         expire(at: date)
         guard activeSession == nil else { throw FocusError.sessionAlreadyActive }
         var effectiveConfiguration = configuration
-        let effectiveCondition = mode == .shortcuts ? (experimentCondition ?? .behaviorTriggered) : nil
+        // Simulated sessions may exercise either experiment arm locally. The app's upload
+        // queue deliberately excludes simulated sessions, so this cannot enter study data.
+        let effectiveCondition: ExperimentCondition?
+        switch mode {
+        case .shortcuts: effectiveCondition = experimentCondition ?? .behaviorTriggered
+        case .simulated: effectiveCondition = experimentCondition
+        // Device Activity still records the participant's assigned experiment arm for
+        // cohort attribution. The Screen Time usage threshold remains independent.
+        case .deviceActivity: effectiveCondition = experimentCondition
+        }
         if let effectiveCondition {
             effectiveConfiguration.attemptThreshold = effectiveCondition.attemptThreshold
             effectiveConfiguration.windowSeconds = effectiveCondition.windowSeconds
@@ -25,7 +34,7 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedParticipantCode = participantCode?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedParticipantCode = trimmedParticipantCode.flatMap {
-            $0.isEmpty ? nil : String($0.prefix(32))
+            $0.isEmpty ? nil : String($0.prefix(64))
         }
         let session = FocusSession(id: id, title: trimmed.isEmpty ? "Studying" : trimmed, mode: mode,
                                    experimentCondition: effectiveCondition,

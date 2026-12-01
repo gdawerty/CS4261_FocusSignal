@@ -155,37 +155,86 @@ Do not deploy the small source-only ZIP from previous workflow runs. Launch a ne
 workflow run from the updated branch. No service credentials are included in the ZIP.
 
 
-## Automatic participant codes (migration 002)
+## Automatic participant enrollment and A/B assignment
 
-Before deploying this revision, run `migrations/002_participant_codes.sql` in Supabase
-SQL Editor after migration 001. No new Azure settings are needed. This creates a
-private account-to-code mapping and backfills existing `study_sessions` with the
-same random code for each owner. Manual labels in cloud records are replaced;
-old downloaded CSVs and local history labels are not rewritten. Original cloud labels are retained in the private `study_participant_legacy_codes`
-table for reconciling earlier research notes and exports. This table is not exposed
-to participants or dashboard clients.
+Apply migrations in numeric order, once per Supabase environment:
 
-`GET /api/participant` returns `{"participant_code":"P-..."}` for the signed-in
-account only. Both the API and save RPC override client-supplied participant codes.
-The code persists in the database across sessions, devices, sign-outs and deployments;
-it is pseudonymous, not anonymous. The dashboard needs no change: its existing
-`participant_code` field now contains the assigned code. Existing upload revisions
-remain valid, including retries from older clients with manual codes.
+1. `migrations/001_study_api.sql` creates the study-session table and save RPC.
+2. `migrations/002_participant_codes.sql` creates stable account pseudonyms and retains
+   prior labels in the private `study_participant_legacy_codes` table.
+3. `migrations/003_experiment_assignment.sql` adds persistent Every Open / Behavior
+   Triggered assignment, the enrollment API RPC, immutable session assignment checks,
+   and the `assignment_type` column used to separate controlled from legacy records.
 
-The iPhone displays the code read-only in Study account and caches it by account for
-offline starts. First enrollment needs an online code fetch; if it fails, use Get study
-code or Retry uploads after reconnecting. Switching accounts never reuses the other
-account's cached code. New local sessions use the assigned code. Old local records
-keep their original labels; their uploaded records use the canonical server code.
+Migration 003 is additive. Existing sessions are marked `legacy`; their stored
+condition and event/ratings history are not rewritten or randomized. New sessions are
+marked `enrollment`, receive identity and condition from the authenticated account's
+database enrollment, and cannot later change condition. A transaction-scoped advisory
+lock serializes allocation; each new enrollment is assigned to the currently smaller
+arm (equal-count ties are randomized), so arm counts differ by at most one.
 
-Rollout: apply migration 002, deploy backend, then install the updated iOS build.
-Do not deploy the API before the migration: missing code RPC fails closed with 503.
-Run `tests/database_smoke.sql` after both migrations (all test changes roll back).
-Verify two accounts get different codes, repeat sign-in gets the same code, and new
-phone sessions match the code shown in the dashboard. No manual participant entry
-is needed in the updated app.
+`GET /api/participant` returns the signed-in account's `participant_code`,
+`experiment_condition`, and `enrolled_at`. Azure derives the owner from the verified
+Supabase bearer token; the API and database replace client-supplied participant IDs.
+New non-simulated uploads must match the server assignment. Simulated local developer
+sessions are not uploaded. The assignment persists across sign-ins, devices, app
+reinstalls, and deployments because it is stored by Supabase Auth user ID.
 
-Database regression checks run in CI against an isolated PostgreSQL instance, including
-legacy uploads, migration reruns, preserved events/ratings and idempotent retries.
-Never run `tests/migration_regression.sql` against a real Supabase project: it creates
-a minimal fake Auth schema specifically for a disposable test database.
+The iOS app displays the assigned condition as read-only and applies it when starting
+normal sessions. It caches the verified enrollment in an account-keyed, protected
+Application Support file for offline starts. A never-enrolled account needs one online
+connection after giving the existing study-upload consent to obtain an assignment.
+Local simulated testing can still choose either condition; those sessions stay on
+device and do not enter the queue. Consent remains required for study uploads.
+
+The dashboard defaults to `assignment_type=enrollment`; its cohort filter and CSV
+export can include or isolate `legacy` rows. Participant IDs in dashboard analytics
+come from the database column, not the mutable session JSON. No historical rows or
+authentication accounts are deleted. `migrations/optional_reset_study_data.sql` is an
+explicit, destructive opt-in that deletes only FocusSignal study rows, old-label
+mappings, and participant assignments; it does not delete Auth accounts/admins or
+unrelated data.
+
+Before releasing code that depends on migration 003, apply migrations 001, 002, then
+003 in Supabase SQL Editor. Do not deploy the integrated API before 003 is present.
+Run `tests/database_smoke.sql` only as an optional transactional check after all three
+migrations; it rolls back its test users, profiles, and sessions. CI runs
+`tests/migration_regression.sql` only against a disposable PostgreSQL database—never
+run that file against Supabase because it creates a minimal fake Auth schema.
+
+After applying migrations, these read-only checks confirm the schema, balance, cohort
+separation, and access controls:
+
+```sql
+select column_name, data_type
+from information_schema.columns
+where table_schema = 'public' and table_name = 'study_participants'
+  and column_name in ('participant_code', 'experiment_condition', 'enrolled_at')
+order by column_name;
+
+select experiment_condition, count(*) as participants
+from public.study_participants
+where experiment_condition is not null
+group by experiment_condition
+order by experiment_condition;
+
+select assignment_type, count(*) as sessions
+from public.study_sessions
+group by assignment_type
+order by assignment_type;
+
+select
+  has_table_privilege('anon', 'public.study_sessions', 'select') as anon_can_read,
+  has_table_privilege('authenticated', 'public.study_sessions', 'insert') as users_can_insert_directly,
+  has_function_privilege('authenticated', 'public.study_participant_enrollment(uuid)', 'execute') as users_can_assign,
+  has_function_privilege('service_role', 'public.save_study_session(uuid,uuid,integer,text,timestamp with time zone,jsonb,timestamp with time zone)', 'execute') as service_role_can_save;
+```
+
+The schema query returns three rows. The allocation counts include only enrolled
+accounts and should differ by no more than one. The session query reports any retained
+old rows as `legacy`; new accepted study uploads are `enrollment`. The final query
+should return `false, false, false, true`, respectively. No rows should be added by
+these verification queries. To verify the authenticated endpoint after the Phase 4
+deployment, sign in with a participant account and GET `/api/participant`; repeat the
+request and compare `participant_code` and `experiment_condition`, which must remain
+identical. Do not use the optional reset script as part of verification.

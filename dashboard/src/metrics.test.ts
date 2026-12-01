@@ -5,6 +5,7 @@ import type { Filters, SessionRow } from "./types";
 const row = (overrides: Partial<SessionRow> = {}): SessionRow => ({
   id: "session-1",
   participant_code: "P-01",
+  assignment_type: "enrollment",
   mode: "shortcuts",
   condition: "everyOpen",
   status: "completed",
@@ -43,9 +44,22 @@ describe("dashboard data helpers", () => {
       row({ id: "session-3", participant_code: "P-02", started_at: "2026-11-22T03:00:00Z", mode: "simulated" }),
     ];
     const filters: Filters = {
-      mode: "shortcuts", condition: "", participant: "P-01", from: "2026-11-20", through: "2026-11-21",
+      mode: "shortcuts", condition: "", assignmentType: "enrollment", participant: "P-01", from: "2026-11-20", through: "2026-11-21",
     };
     expect(filterSessions(records, filters).map((record) => record.id)).toEqual(["session-2", "session-1"]);
+  });
+
+  it("keeps legacy sessions out of assigned-experiment analytics unless selected", () => {
+    const records = [
+      row(),
+      row({ id: "legacy", assignment_type: "legacy", condition: "behaviorTriggered" }),
+    ];
+    const filters: Filters = {
+      mode: "shortcuts", condition: "", assignmentType: "enrollment", participant: "", from: "", through: "",
+    };
+    expect(filterSessions(records, filters).map((record) => record.id)).toEqual(["session-1"]);
+    expect(filterSessions(records, { ...filters, assignmentType: "legacy" }).map((record) => record.id)).toEqual(["legacy"]);
+    expect(filterSessions(records, { ...filters, assignmentType: "" })).toHaveLength(2);
   });
 
   it("counts repeat use only for known pseudonymous codes across distinct UTC dates", () => {
@@ -101,6 +115,7 @@ describe("dashboard data helpers", () => {
 
   it("exports only the supplied filtered records and protects spreadsheet formulas", () => {
     const csv = csvForSessions([row({ participant_code: "=HYPERLINK(\"https://bad\")" })]);
+    expect(csv.split("\r\n")[0]).toContain("assignment_type");
     expect(csv).toContain("\"'=HYPERLINK(\"\"https://bad\"\")\"");
     expect(csv.split("\r\n")).toHaveLength(2);
     expect(csvForSessions([]).split("\r\n")).toHaveLength(1);

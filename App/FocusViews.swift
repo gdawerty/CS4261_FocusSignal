@@ -202,6 +202,7 @@ private struct AllSessionsView: View {
 
 private struct FocusSetupView: View {
     @ObservedObject var model: SessionViewModel
+    @ObservedObject private var cloud = SupabaseManager.shared
     @ObservedObject private var authorization = AuthorizationCenter.shared
     @Environment(\.dismiss) private var dismiss
     @State private var title = "Studying"
@@ -231,17 +232,28 @@ private struct FocusSetupView: View {
             }
             if mode == .shortcuts {
                 Section("Experiment") {
-                    Text("Your participant code is assigned automatically to your study account.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Picker("Trigger condition", selection: $experimentCondition) {
-                        ForEach(ExperimentCondition.allCases, id: \.self) { condition in
-                            Text(condition.title).tag(condition)
-                        }
-                    }.pickerStyle(.segmented).accessibilityIdentifier("experimentCondition")
-                    Text(experimentCondition == .everyOpen
-                         ? "One reported app open triggers an intervention. A shared 60-second cooldown applies after each decision."
-                         : "Triggers after 3 reported opens within 5 minutes. A shared 60-second cooldown applies after each decision.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    if model.allowsDeveloperConditionOverride {
+                        Picker("Test condition", selection: $experimentCondition) {
+                            ForEach(ExperimentCondition.allCases, id: \.self) { condition in
+                                Text(condition.title).tag(condition)
+                            }
+                        }.pickerStyle(.segmented).accessibilityIdentifier("experimentCondition")
+                        Text("UI-test override only. Test sessions are not uploaded.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if let enrollment = cloud.participantEnrollment,
+                              enrollment.ownerID == cloud.userID {
+                        LabeledContent("Assigned condition", value: enrollment.condition.title)
+                            .accessibilityIdentifier("assignedExperimentCondition")
+                        Text(enrollment.condition == .everyOpen
+                             ? "One reported app open triggers an intervention. A shared 60-second cooldown applies after each decision."
+                             : "Triggers after 3 reported opens within 5 minutes. A shared 60-second cooldown applies after each decision.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        LabeledContent("Assigned condition", value: "Awaiting consent and connection")
+                            .accessibilityIdentifier("assignedExperimentCondition")
+                        Text("After you consent, FocusSignal receives your condition automatically. It cannot be changed for study sessions.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 Section("Shortcuts app-open automations") {
                     Text("Make one App → Is Opened automation per distracting app. Add Record FocusSignal App Open and set that app’s alias and optional return URL. If its result is true, open focussignal-shortcuts://intervention; if false, do nothing. No active session, Continue, and cooldown events return false, so FocusSignal stays closed.")
@@ -258,17 +270,17 @@ private struct FocusSetupView: View {
                 }
             } else if mode == .simulated {
                 Section {
-                    Text("Demo uses pretend app-open events. It does not track or block other apps.")
+                    Text("Local developer test only. Choose either condition to exercise the trigger logic. These simulated sessions stay on this device and are never uploaded.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Picker("Local test condition", selection: $experimentCondition) {
+                        ForEach(ExperimentCondition.allCases, id: \.self) { condition in
+                            Text(condition.title).tag(condition)
+                        }
+                    }.pickerStyle(.segmented).accessibilityIdentifier("localTestCondition")
                     ForEach(SessionViewModel.demoApps, id: \.id) { app in
                         Toggle(app.name, isOn: Binding(get: { demoAppIDs.contains(app.id) }, set: {
                             if $0 { demoAppIDs.insert(app.id) } else { demoAppIDs.remove(app.id) }
                         }))
-                    }
-                    Stepper("Trigger after \(configuration.attemptThreshold) attempts", value: $configuration.attemptThreshold, in: 2...10)
-                    Picker("Look-back window", selection: $configuration.windowSeconds) {
-                        Text("1 minute").tag(60.0)
-                        Text("5 minutes").tag(300.0)
-                        Text("10 minutes").tag(600.0)
                     }
                     Picker("Cooldown after a decision", selection: $configuration.cooldownSeconds) {
                         Text("None (demo)").tag(0.0)
@@ -309,12 +321,15 @@ private struct FocusSetupView: View {
                     .font(.footnote)
                 Button("Start Focus Session") {
                     if model.start(title: title, mode: mode, configuration: configuration,
-                                   experimentCondition: mode == .shortcuts ? experimentCondition : nil,
+                                   experimentCondition: mode == .simulated || model.allowsDeveloperConditionOverride ? experimentCondition : nil,
                                    selection: selection, demoAppIDs: demoAppIDs) { dismiss() }
                 }.accessibilityIdentifier("startFocusSession")
                     .disabled(mode == .simulated || mode == .shortcuts
-                              ? demoAppIDs.isEmpty
-                              : (!model.canMonitor || !ScreenTimeRuntime.authorized || selection.applicationTokens.isEmpty || !selection.categoryTokens.isEmpty || !selection.webDomainTokens.isEmpty))
+                              ? (demoAppIDs.isEmpty || (mode == .shortcuts && !model.allowsDeveloperConditionOverride &&
+                                 (cloud.userID == nil || cloud.participantEnrollment?.ownerID != cloud.userID ||
+                                  cloud.participantEnrollment == nil || !model.studyConsent)))
+                              : (!model.canMonitor || !ScreenTimeRuntime.authorized || selection.applicationTokens.isEmpty || !selection.categoryTokens.isEmpty || !selection.webDomainTokens.isEmpty ||
+                                 (!model.allowsDeveloperConditionOverride && (cloud.userID == nil || cloud.participantEnrollment?.ownerID != cloud.userID || cloud.participantEnrollment == nil || !model.studyConsent))))
             }
         }
         .navigationTitle("Set up focus")
@@ -701,15 +716,22 @@ private struct StudyAccountView: View {
                     Text("Signed in")
                     LabeledContent("Participant code", value: cloud.participantCode ?? "Awaiting connection")
                         .accessibilityIdentifier("assignedParticipantCode")
-                    if cloud.participantCode == nil {
-                        Button("Get study code") { Task { await cloud.fetchParticipantCode() } }
+                    LabeledContent("Assigned condition", value: cloud.participantEnrollment?.condition.title ?? "Awaiting connection")
+                        .accessibilityIdentifier("assignedExperimentCondition")
+                    if cloud.participantEnrollment == nil {
+                        if model.studyConsent {
+                            Button("Get study assignment") { Task { await cloud.refreshParticipantEnrollment() } }
+                        } else {
+                            Text("Consent to study uploads to receive an automatic participant ID and condition.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Button("Sign out") { Task { await cloud.signOut(); model.studyConsent = false } }.disabled(model.active != nil)
                 }
                 Text(cloud.message).font(.caption)
             }
             Section("Study consent") {
-                Text("Study sessions upload timing, intervention decisions, intent responses, reopening observations, usefulness and annoyance ratings, optional reasons for ending early, optional task-return feedback, and your participant code to the study team through Azure. Your account identifies which sessions you own. App content, app tokens, and return URLs are not uploaded. Offline records upload when this app is opened and connected. Contact the study team to request deletion of uploaded records.")
+                Text("Consented study sessions upload timing, intervention decisions, intent responses, reopening observations, usefulness and annoyance ratings, optional reasons for ending early, optional task-return feedback, and your automatically assigned pseudonymous participant ID and condition through Azure. Your signed-in account determines which sessions you own. App content, app tokens, and return URLs are not uploaded. Offline records upload when this app is opened and connected. Local developer test sessions are not uploaded. Contact the study team to request deletion of uploaded records.")
                 Toggle("I consent to upload new study sessions", isOn: $model.studyConsent).disabled(model.active != nil)
                 Text("Consent applies to new sessions. End the current session before changing accounts or consent. Earlier local sessions are not uploaded automatically.").font(.caption)
             }
@@ -728,6 +750,11 @@ private struct StudyAccountView: View {
                     }
                 }
             }
-        }.navigationTitle("Study account")
+        }
+        .navigationTitle("Study account")
+        .onChange(of: model.studyConsent) { _, accepted in
+            guard accepted, cloud.userID != nil, cloud.participantEnrollment == nil else { return }
+            Task { await cloud.refreshParticipantEnrollment() }
+        }
     }
 }

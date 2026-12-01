@@ -19,6 +19,7 @@ final class SessionViewModel: ObservableObject {
     var canMonitor: Bool { runtime?.canMonitor == true }
     var isShortcutDemoBuild: Bool { ScreenTimeRuntime.isShortcutDemoBuild }
     var isReady: Bool { runtime != nil }
+    var allowsDeveloperConditionOverride: Bool { isUITesting }
     var results: FocusSession? { database.sessions.first { $0.id == presentedResultsID } }
     private var isUITesting: Bool {
         #if DEBUG
@@ -75,21 +76,31 @@ final class SessionViewModel: ObservableObject {
                experimentCondition: ExperimentCondition? = nil,
                selection: FamilyActivitySelection, demoAppIDs: Set<String>) -> Bool {
         guard let runtime else { return false }
-        // UI tests exercise local focus behavior without a real account or study data.
-        // This exception is compiled out of Release builds, and test sessions are not
-        // enrolled in the cloud upload queue.
-        guard isUITesting || (studyConsent && SupabaseManager.shared.userID != nil && SupabaseManager.shared.participantCode != nil) else {
-            errorMessage = "Sign in, connect to obtain your automatic study code, and consent before starting a session."
+        let cloud = SupabaseManager.shared
+        let profile = cloud.participantEnrollment
+        let localDemo = mode == .simulated
+        // Only local demos and UI tests may select an arm. Normal study sessions use
+        // the server-issued assignment. Local demos never enter the upload queue.
+        guard isUITesting || localDemo ||
+                (studyConsent && cloud.userID != nil && profile?.ownerID == cloud.userID && profile?.isValid == true) else {
+            errorMessage = "Sign in, connect to receive your assigned study condition, and consent before starting a study session."
             return false
         }
+        let assignedCondition: ExperimentCondition?
+        if isUITesting || localDemo {
+            assignedCondition = experimentCondition
+        } else {
+            assignedCondition = profile?.condition
+        }
+        let uploadToStudy = !isUITesting && !localDemo
         let consentAt = Date()
         let newID = UUID()
         let succeeded = perform {
-            if !isUITesting {
-                try SupabaseManager.shared.enroll(id: newID, consentAt: consentAt)
+            if uploadToStudy {
+                try cloud.enroll(id: newID, consentAt: consentAt)
             }
             try runtime.start(title: title, mode: mode, configuration: configuration,
-                              experimentCondition: experimentCondition, participantCode: isUITesting ? nil : SupabaseManager.shared.participantCode,
+                              experimentCondition: assignedCondition, participantCode: uploadToStudy ? profile?.participantCode : nil,
                               selection: selection, demoAppIDs: demoAppIDs, sessionID: newID)
             presentedResultsID = nil
             demoFeedback = ""

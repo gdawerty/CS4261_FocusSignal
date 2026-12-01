@@ -10,6 +10,7 @@ export function filterSessions(rows: SessionRow[], filters: Filters): SessionRow
     const day = utcDay(row.started_at);
     return (!filters.mode || row.mode === filters.mode)
       && (!filters.condition || row.condition === filters.condition)
+      && (!filters.assignmentType || row.assignment_type === filters.assignmentType)
       && (!filters.participant || row.participant_code === filters.participant)
       && (!filters.from || day >= filters.from)
       && (!filters.through || day <= filters.through);
@@ -112,7 +113,7 @@ export function conditionRows(rows: SessionRow[], condition: string) {
 
 export function csvForSessions(rows: SessionRow[]): string {
   const columns: (keyof SessionRow)[] = [
-    "id", "participant_code", "mode", "condition", "status", "started_at", "ended_at",
+    "id", "participant_code", "assignment_type", "mode", "condition", "status", "started_at", "ended_at",
     "duration_seconds", "interventions", "intentional", "distracting", "unsure", "unanswered",
     "go_back", "continued", "go_back_rate", "intentional_interruption_rate", "reopened",
     "no_reopen_observed", "incomplete_followup", "reopen_rate", "usefulness", "annoyance",

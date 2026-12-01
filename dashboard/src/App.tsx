@@ -21,6 +21,7 @@ type AdminResponse = { sessions: SessionRow[] };
 const initialFilters: Filters = {
   mode: "shortcuts",
   condition: "",
+  assignmentType: "enrollment",
   participant: "",
   from: "",
   through: "",
@@ -286,11 +287,12 @@ function SessionTable({ rows }: { rows: SessionRow[] }) {
   if (!rows.length) return <div className="empty-state"><div className="empty-icon">⌕</div><h3>No matching sessions</h3><p>Try widening the date range or clearing one of the filters.</p></div>;
   return <div className="table-wrap"><table>
     <thead><tr>
-      <th>Participant</th><th>Started (UTC)</th><th>Ended (UTC)</th><th>Duration</th><th>Condition</th><th>Mode</th><th>Status</th><th>End reason</th><th>Returned to task</th>
+      <th>Participant ID</th><th>Record cohort</th><th>Started (UTC)</th><th>Ended (UTC)</th><th>Duration</th><th>Condition</th><th>Mode</th><th>Status</th><th>End reason</th><th>Returned to task</th>
       <th>Prompts</th><th>Go Back</th><th>Continue</th><th>Intentional share</th><th>Reopen</th><th>Useful</th><th>Annoyance</th>
     </tr></thead>
     <tbody>{rows.map((row) => <tr key={row.id}>
       <td>{row.participant_code || "Unknown"}</td>
+      <td>{row.assignment_type === "enrollment" ? "Assigned experiment" : "Legacy / uncontrolled"}</td>
       <td>{formatDate(row.started_at)}</td><td>{formatDate(row.ended_at)}</td><td>{formatDuration(row.duration_seconds)}</td>
       <td><span className={`condition-pill ${row.condition === "everyOpen" ? "teal" : row.condition === "behaviorTriggered" ? "violet" : "gray"}`}>{row.condition ? CONDITION_LABELS[row.condition] ?? row.condition : "Unknown"}</span></td>
       <td>{row.mode === "shortcuts" ? "Shortcuts" : row.mode}</td>
@@ -456,11 +458,12 @@ export function App() {
       </section>
 
       <section className="filter-panel" aria-label="Filter study sessions">
-        <div className="filter-heading"><div><h2>Explore records</h2><p>Mode, participant, and date filters apply to both conditions; condition narrows the other panels.</p></div><button className="text-button" onClick={() => setFilters(initialFilters)}>Reset filters</button></div>
+        <div className="filter-heading"><div><h2>Explore records</h2><p>Analytics default to the automatically assigned experiment. Legacy records are kept separate; choose All records only when you want to inspect both cohorts together.</p></div><button className="text-button" onClick={() => setFilters(initialFilters)}>Reset filters</button></div>
         <div className="filter-grid">
           <label>Mode<select value={filters.mode} onChange={(event) => setFilter("mode", event.target.value)}><option value="shortcuts">Shortcuts</option><option value="deviceActivity">Device Activity</option><option value="">All study modes</option></select></label>
+          <label>Record cohort<select value={filters.assignmentType} onChange={(event) => setFilter("assignmentType", event.target.value)}><option value="enrollment">Assigned experiment</option><option value="legacy">Legacy / uncontrolled</option><option value="">All records</option></select></label>
           <label>Condition<select value={filters.condition} onChange={(event) => setFilter("condition", event.target.value)}><option value="">Both conditions</option><option value="everyOpen">Every Open</option><option value="behaviorTriggered">Behavior Triggered</option></select></label>
-          <label>Participant code<select value={filters.participant} onChange={(event) => setFilter("participant", event.target.value)}><option value="">All coded participants</option>{participantOptions.map((code) => <option key={code} value={code}>{code}</option>)}</select></label>
+          <label>Participant ID<select value={filters.participant} onChange={(event) => setFilter("participant", event.target.value)}><option value="">All participants</option>{participantOptions.map((code) => <option key={code} value={code}>{code}</option>)}</select></label>
           <label>From date (UTC)<input type="date" value={filters.from} onChange={(event) => setFilter("from", event.target.value)} /></label>
           <label>Through date (UTC)<input type="date" value={filters.through} onChange={(event) => setFilter("through", event.target.value)} /></label>
         </div>
@@ -489,7 +492,7 @@ export function App() {
               <li><strong>Repeat use</strong><span>Requires a pseudonymous participant code and starts on more than one UTC calendar day.</span></li>
             </ul>
           </section>
-          <section className="panel side-panel scope-panel"><div className="scope-icon">i</div><h3>Limits of the current data</h3><p>Uncoded sessions still count in session-level measures but cannot be linked across days. “No reopen observed” is not proof of no app use. Results describe reported events, not causal effects.</p><a href="https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health" target="_blank" rel="noreferrer">Service health <span aria-hidden="true">↗</span></a></section>
+          <section className="panel side-panel scope-panel"><div className="scope-icon">i</div><h3>Limits of the current data</h3><p>Legacy records were collected before persistent experiment assignment and are excluded by default. “No reopen observed” is not proof of no app use. Results describe reported events, not causal effects.</p><a href="https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health" target="_blank" rel="noreferrer">Service health <span aria-hidden="true">↗</span></a></section>
         </aside>
       </div>
 

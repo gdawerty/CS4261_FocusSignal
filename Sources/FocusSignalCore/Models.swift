@@ -156,6 +156,55 @@ public enum ExperimentCondition: String, Codable, CaseIterable, Sendable {
     public var windowSeconds: TimeInterval { 300 }
 }
 
+/// Enrollment returned by the authenticated study API. `ownerID` is attached locally
+/// after decoding so cached assignments can never be reused for another signed-in account.
+public struct StudyEnrollment: Codable, Equatable, Sendable {
+    public let ownerID: UUID
+    public let participantCode: String
+    public let condition: ExperimentCondition
+    public let enrolledAt: Date
+
+    public init(ownerID: UUID, participantCode: String,
+                condition: ExperimentCondition, enrolledAt: Date) {
+        self.ownerID = ownerID
+        self.participantCode = participantCode
+        self.condition = condition
+        self.enrolledAt = enrolledAt
+    }
+
+    public var isValid: Bool {
+        let prefix = "P-"
+        guard participantCode.hasPrefix(prefix) else { return false }
+        let suffix = participantCode.dropFirst(prefix.count)
+        return suffix.count == 32 && suffix.allSatisfy {
+            $0.isASCII && ($0.isNumber || ("A"..."F").contains($0) || ("a"..."f").contains($0))
+        }
+    }
+}
+
+/// Small account-keyed cache persisted by the iOS app for offline session starts.
+/// Only API-verified values should be passed to `store`.
+public struct StudyEnrollmentCache: Codable, Equatable, Sendable {
+    private var enrollments: [String: StudyEnrollment] = [:]
+
+    public init() {}
+
+    public func verifiedEnrollment(for ownerID: UUID) -> StudyEnrollment? {
+        guard let enrollment = enrollments[ownerID.uuidString.lowercased()],
+              enrollment.ownerID == ownerID, enrollment.isValid else { return nil }
+        return enrollment
+    }
+
+    public mutating func store(_ enrollment: StudyEnrollment) {
+        guard enrollment.isValid else { return }
+        enrollments[enrollment.ownerID.uuidString.lowercased()] = enrollment
+    }
+
+    public mutating func remove(ownerID: UUID) {
+        enrollments.removeValue(forKey: ownerID.uuidString.lowercased())
+    }
+}
+
 /// Participant self-report captured before choosing Go Back or Continue.
 public enum ReportedIntent: String, Codable, CaseIterable, Sendable {
     case distracting

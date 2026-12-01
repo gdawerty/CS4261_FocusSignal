@@ -1,6 +1,7 @@
 export type SessionRow = {
   id: string;
   participant_code: string | null;
+  assignment_type: "enrollment" | "legacy" | string;
   mode: "shortcuts" | "deviceActivity" | "simulated" | string;
   condition: "everyOpen" | "behaviorTriggered" | string | null;
   status: "active" | "completed" | "cancelled" | "interrupted" | string;
@@ -41,6 +42,7 @@ export type AuthConfig = { url: string; key: string };
 export type Filters = {
   mode: string;
   condition: string;
+  assignmentType: string;
   participant: string;
   from: string;
   through: string;

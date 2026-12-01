@@ -7,6 +7,7 @@ import type { SessionRow } from "./types";
 const session = (overrides: Partial<SessionRow> = {}): SessionRow => ({
   id: "session-a",
   participant_code: "P-01",
+  assignment_type: "enrollment",
   mode: "shortcuts",
   condition: "behaviorTriggered",
   status: "completed",
@@ -49,6 +50,7 @@ describe("study dashboard", () => {
     const records = [
       session({ ended_early: true, end_reason: "neededBreak", usefulness: null, annoyance: null }),
       session({ id: "session-b", participant_code: "P-02", mode: "simulated", condition: "everyOpen", status: "cancelled", usefulness: null, annoyance: null }),
+      session({ id: "session-c", participant_code: "P-03", assignment_type: "legacy", condition: "everyOpen" }),
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -65,7 +67,7 @@ describe("study dashboard", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "not-a-real-password" } });
     fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
-    await screen.findByText("Loaded 1 session.");
+    await screen.findByText("Loaded 2 sessions.");
     expect(screen.getByRole("heading", { name: "Study operations" })).toBeTruthy();
     expect(screen.queryByText("Not instrumented yet")).toBeNull();
     expect(screen.queryByText("current data coverage")).toBeNull();
@@ -82,5 +84,9 @@ describe("study dashboard", () => {
     fireEvent.change(screen.getByLabelText("Mode"), { target: { value: "" } });
     expect(within(table).queryByText("P-02")).toBeNull();
     expect(within(table).getAllByText("Unknown").length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText("Record cohort"), { target: { value: "legacy" } });
+    expect(within(table).getByText("P-03")).toBeTruthy();
+    expect(within(table).getByText("Legacy / uncontrolled")).toBeTruthy();
   });
 });
