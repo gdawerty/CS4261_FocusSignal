@@ -59,8 +59,15 @@ final class FocusSignalUITests: XCTestCase {
         app.buttons["simulate.forum"].tap()
         XCTAssertTrue(app.staticTexts["frictionTitle"].waitForExistence(timeout: 5))
         app.buttons["friction.goBack"].tap()
+        XCTAssertTrue(
+            app.staticTexts["frictionTitle"].waitForNonExistence(timeout: 10),
+            "Go Back should dismiss the intervention before navigating the underlying session"
+        )
         XCTAssertTrue(app.buttons["simulate.video"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let backToSession = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(backToSession.waitForExistence(timeout: 5))
+        XCTAssertTrue(backToSession.isHittable)
+        backToSession.tap()
         let end = app.buttons["endSession"]
         for _ in 0..<4 where !end.isHittable { app.swipeUp() }
         end.tap()
@@ -137,8 +144,10 @@ final class FocusSignalUITests: XCTestCase {
         let allSessions = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "View All Past Sessions")
         ).firstMatch
-        for _ in 0..<4 where !allSessions.isHittable { app.swipeUp() }
+        for _ in 0..<10 where !allSessions.exists { app.swipeUp() }
+        for _ in 0..<3 where !allSessions.isHittable { app.swipeUp() }
         XCTAssertTrue(allSessions.waitForExistence(timeout: 5))
+        XCTAssertTrue(allSessions.isHittable)
         allSessions.tap()
         XCTAssertTrue(app.navigationBars["All Past Sessions"].waitForExistence(timeout: 5))
 
