@@ -39,11 +39,110 @@ export function ratio(numerator: number, denominator: number): number | null {
   return denominator > 0 ? numerator / denominator : null;
 }
 
-export type ConditionMetricKey = "sessions" | "goBack" | "intent" | "reopen" | "early" | "taskReturn" | "usefulness" | "annoyance";
-export type ConditionMetric = { numerator: number; denominator: number; kind?: "percent" | "rating"; value?: number | null };
+export type OpeningSummary = {
+  measuredSessions: number;
+  shortcutSessions: number;
+  reportedOpenings: number | null;
+  interventionOpenings: number | null;
+  belowThresholdOpenings: number | null;
+  suppressedOpenings: number | null;
+  interventionsPerOpening: number | null;
+  interventionsPerHour: number | null;
+  measuredHours: number;
+  hourlyInterventions: number;
+  hourlyInterventionCount: number;
+};
+
+/** Aggregate only sessions with the new counters; missing historical values stay unknown. */
+export function openingSummary(rows: SessionRow[]): OpeningSummary {
+  const shortcutRows = rows.filter((row) => row.mode === "shortcuts");
+  const measured = shortcutRows.filter((row) => row.reported_app_openings != null
+    && row.intervention_openings != null && row.below_threshold_openings != null
+    && row.suppressed_openings != null);
+  const durationRows = measured.filter((row) => row.duration_seconds != null && row.duration_seconds > 0);
+  const reportedOpenings = measured.length ? sum(measured, "reported_app_openings") : null;
+  const interventionOpenings = measured.length ? sum(measured, "intervention_openings") : null;
+  const belowThresholdOpenings = measured.length ? sum(measured, "below_threshold_openings") : null;
+  const suppressedOpenings = measured.length ? sum(measured, "suppressed_openings") : null;
+  const measuredHours = durationRows.reduce((total, row) => total + (row.duration_seconds ?? 0) / 3600, 0);
+  const hourlyInterventionCount = durationRows.reduce((total, row) => total + row.interventions, 0);
+  return {
+    measuredSessions: measured.length,
+    shortcutSessions: shortcutRows.length,
+    reportedOpenings,
+    interventionOpenings,
+    belowThresholdOpenings,
+    suppressedOpenings,
+    interventionsPerOpening: reportedOpenings == null ? null : ratio(interventionOpenings ?? 0, reportedOpenings),
+    interventionsPerHour: measuredHours > 0 ? hourlyInterventionCount / measuredHours : null,
+    measuredHours,
+    hourlyInterventions: measuredHours > 0 ? hourlyInterventionCount / measuredHours : 0,
+    hourlyInterventionCount,
+  };
+}
+
+export type ParticipantOpeningUsage = {
+  participantCode: string;
+  condition: string | null;
+  sessionCount: number;
+  studyDays: number;
+  openings: OpeningSummary;
+};
+
+export function participantOpeningUsage(rows: SessionRow[]): ParticipantOpeningUsage[] {
+  const byParticipant = new Map<string, SessionRow[]>();
+  for (const row of rows) {
+    const code = row.participant_code?.trim();
+    if (!code || code.toLowerCase() === "unknown") continue;
+    const participantRows = byParticipant.get(code) ?? [];
+    participantRows.push(row);
+    byParticipant.set(code, participantRows);
+  }
+  return [...byParticipant.entries()].map(([participantCode, participantRows]) => {
+    const conditions = [...new Set(participantRows.map((row) => row.condition).filter((value): value is string => value != null))];
+    return {
+      participantCode,
+      condition: conditions.length === 1 ? conditions[0] : null,
+      sessionCount: participantRows.length,
+      studyDays: new Set(participantRows.map((row) => utcDay(row.started_at)).filter(Boolean)).size,
+      openings: openingSummary(participantRows),
+    };
+  }).sort((a, b) => a.participantCode.localeCompare(b.participantCode));
+}
+
+export type ConditionMetricKey = "sessions" | "interventions" | "openings" | "interventionOpeningRate" | "interventionsPerHour" | "goBack" | "intent" | "reopen" | "early" | "taskReturn" | "usefulness" | "annoyance";
+export type ConditionMetric = {
+  numerator: number;
+  denominator: number;
+  kind?: "percent" | "rating" | "count" | "rate";
+  value?: number | null;
+  measuredSessions?: number;
+  totalSessions?: number;
+};
 
 export function conditionMetric(rows: SessionRow[], key: ConditionMetricKey): ConditionMetric {
   if (key === "sessions") return { numerator: rows.length, denominator: 0 };
+  if (key === "interventions") {
+    return { numerator: sum(rows, "interventions"), denominator: rows.length, kind: "count",
+      value: sum(rows, "interventions"), measuredSessions: rows.length, totalSessions: rows.length };
+  }
+  if (key === "openings") {
+    const summary = openingSummary(rows);
+    return { numerator: summary.reportedOpenings ?? 0, denominator: summary.measuredSessions,
+      kind: "count", value: summary.reportedOpenings, measuredSessions: summary.measuredSessions,
+      totalSessions: summary.shortcutSessions };
+  }
+  if (key === "interventionOpeningRate") {
+    const summary = openingSummary(rows);
+    return { numerator: summary.interventionOpenings ?? 0, denominator: summary.reportedOpenings ?? 0,
+      kind: "percent", measuredSessions: summary.measuredSessions, totalSessions: summary.shortcutSessions };
+  }
+  if (key === "interventionsPerHour") {
+    const summary = openingSummary(rows);
+    return { numerator: summary.hourlyInterventionCount, denominator: summary.measuredHours,
+      kind: "rate", value: summary.interventionsPerHour, measuredSessions: summary.measuredSessions,
+      totalSessions: summary.shortcutSessions };
+  }
   if (key === "goBack") {
     const goBack = sum(rows, "go_back");
     return { numerator: goBack, denominator: goBack + sum(rows, "continued"), kind: "percent" };
@@ -115,6 +214,8 @@ export function csvForSessions(rows: SessionRow[]): string {
   const columns: (keyof SessionRow)[] = [
     "id", "participant_code", "assignment_type", "mode", "condition", "status", "started_at", "ended_at",
     "duration_seconds", "interventions", "intentional", "distracting", "unsure", "unanswered",
+    "reported_app_openings", "intervention_openings", "below_threshold_openings", "suppressed_openings",
+    "interventions_per_opening", "interventions_per_hour",
     "go_back", "continued", "go_back_rate", "intentional_interruption_rate", "reopened",
     "no_reopen_observed", "incomplete_followup", "reopen_rate", "usefulness", "annoyance",
     "continue_takingBreak", "continue_needSomething", "continue_browsing", "ended_early",

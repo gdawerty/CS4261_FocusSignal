@@ -249,7 +249,8 @@ final class SessionViewModel: ObservableObject {
             return handleShortcutIntervention(url)
         }
         guard let appID = ShortcutAttemptURL.appID(from: url),
-              let runtime, let session = active, session.mode == .shortcuts else { return false }
+              let runtime, let session = active, session.mode == .shortcuts,
+              session.participantCode == nil else { return false }
         return perform {
             let trigger = try runtime.mutate(at: date) {
                 $0.recordShortcutAttempt(sessionID: session.id, appID: appID, at: date)

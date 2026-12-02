@@ -87,37 +87,7 @@ public final class SupabaseManager: ObservableObject {
         let consent_version = "study-v1"
         let consent_at: Date
         let observed_at: Date
-        let session: StudySession
-    }
-    private struct StudySession: Encodable {
-        let id: UUID
-        let participantCode: String?
-        let mode: TriggerMode
-        let experimentCondition: ExperimentCondition?
-        let startedAt: Date
-        let scheduledEnd: Date
-        let endedAt: Date?
-        let status: SessionStatus
-        let endReason: SessionEndReason?
-        let triggers: [StudyTrigger]
-        let decisions: [StudyDecision]
-        let ratings: SessionRatings?
-        init(_ s: FocusSession, code: String?) {
-            id=s.id; participantCode=code; mode=s.mode; experimentCondition=s.experimentCondition
-            startedAt=s.startedAt; scheduledEnd=s.scheduledEnd; endedAt=s.endedAt; status=s.status
-            endReason=s.endReason; ratings=s.ratings
-            triggers=s.triggers.map(StudyTrigger.init); decisions=s.decisions.map(StudyDecision.init)
-        }
-    }
-    private struct StudyTrigger: Encodable {
-        let id: UUID; let timestamp: Date; let kind: TriggerKind
-        let attemptCount: Int?; let reportedIntent: ReportedIntent?
-        init(_ t: TriggerRecord) { id=t.id; timestamp=t.timestamp; kind=t.kind; attemptCount=t.attemptCount; reportedIntent=t.reportedIntent }
-    }
-    private struct StudyDecision: Encodable {
-        let id: UUID; let triggerID: UUID; let timestamp: Date; let decision: Decision
-        let continueReason: ContinueReason?; let reopenObservationEndsAt: Date?; let reopenedAt: Date?
-        init(_ d: DecisionRecord) { id=d.id; triggerID=d.triggerID; timestamp=d.timestamp; decision=d.decision; continueReason=d.continueReason; reopenObservationEndsAt=d.reopenObservationEndsAt; reopenedAt=d.reopenedAt }
+        let session: StudySessionPayload
     }
 
     private init() {
@@ -181,7 +151,8 @@ public final class SupabaseManager: ObservableObject {
             var changed=false
             for session in sessions {
                 guard var entry=queue[session.id], entry.owner == userID else { continue }
-                let dto=StudySession(session, code: enrollmentCache.verifiedEnrollment(for:entry.owner)?.participantCode)
+                let dto=StudySessionPayload(session: session,
+                    participantCode: enrollmentCache.verifiedEnrollment(for:entry.owner)?.participantCode)
                 let fingerprint=try encoder.encode(dto)
                 // Record completion of follow-up windows even if no new event is emitted.
                 let followupDue=session.decisions.contains { d in

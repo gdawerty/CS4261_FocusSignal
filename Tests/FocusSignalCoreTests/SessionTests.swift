@@ -178,6 +178,76 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(behaviorTriggered.activeSession?.id, behaviorSessionID)
     }
 
+    func testReportedShortcutOpenCountersSeparateThresholdTriggerAndCooldown() throws {
+        var state = SessionDatabase()
+        try state.start(title: "Study", mode: .shortcuts, configuration: .init(),
+                        experimentCondition: .behaviorTriggered, participantCode: "P-test",
+                        apps: [SelectedApp(id: "feed")], at: now)
+        let sessionID = try XCTUnwrap(state.activeSession?.id)
+
+        XCTAssertNil(state.recordShortcutOpen(appID: "not-selected", at: now))
+        XCTAssertNil(state.recordShortcutOpen(appID: "feed", at: now))
+        XCTAssertNil(state.recordShortcutOpen(appID: "feed", at: now.addingTimeInterval(1)))
+        let trigger = try XCTUnwrap(state.recordShortcutOpen(appID: "feed", at: now.addingTimeInterval(2)))
+        XCTAssertNil(state.recordShortcutOpen(appID: "feed", at: now.addingTimeInterval(3))) // pending intervention
+
+        XCTAssertTrue(state.reportIntent(sessionID: sessionID, triggerID: trigger.id,
+                                         intent: .distracting, at: now.addingTimeInterval(3.5)))
+        XCTAssertTrue(state.decide(sessionID: sessionID, appID: "feed", triggerID: trigger.id,
+                                   decision: .goBack, at: now.addingTimeInterval(4)))
+        XCTAssertNil(state.recordShortcutOpen(appID: "feed", at: now.addingTimeInterval(5))) // cooldown
+
+        let session = try XCTUnwrap(state.sessions.first)
+        XCTAssertEqual(session.reportedAppOpenings, 5)
+        XCTAssertEqual(session.interventionOpenings, 1)
+        XCTAssertEqual(session.belowThresholdOpenings, 2)
+        XCTAssertEqual(session.suppressedOpenings, 2)
+        XCTAssertEqual(session.reportedAppOpenings,
+                       (session.interventionOpenings ?? 0) + (session.belowThresholdOpenings ?? 0) + (session.suppressedOpenings ?? 0))
+        XCTAssertEqual(SessionMetrics(session: session).interventionsPerReportedOpening, 0.2)
+        XCTAssertNil(SessionMetrics(session: session).interventionsPerHour, "Active sessions have no completed duration")
+    }
+
+    func testSimulatedAndLegacyShortcutSessionsDoNotInventOpeningMeasurement() throws {
+        var simulated = SessionDatabase()
+        try simulated.start(title: "Demo", mode: .simulated, configuration: .init(),
+                           experimentCondition: .everyOpen, participantCode: "P-demo",
+                           apps: [SelectedApp(id: "feed")], at: now)
+        let simulatedID = try XCTUnwrap(simulated.activeSession?.id)
+        _ = simulated.simulateAttempt(sessionID: simulatedID, appID: "feed", at: now)
+        XCTAssertNil(simulated.activeSession?.reportedAppOpenings)
+
+        var legacy = SessionDatabase()
+        try legacy.start(title: "Older session", mode: .shortcuts, configuration: .init(),
+                         experimentCondition: .everyOpen, apps: [SelectedApp(id: "feed")], at: now)
+        _ = legacy.recordShortcutOpen(appID: "feed", at: now)
+        XCTAssertNil(legacy.activeSession?.reportedAppOpenings)
+        XCTAssertNil(legacy.activeSession?.interventionOpenings)
+    }
+
+    func testOpeningCountersPersistAndOldPayloadsDecodeAsUnknown() throws {
+        var state = SessionDatabase()
+        try state.start(title: "Study", mode: .shortcuts, configuration: .init(),
+                        experimentCondition: .everyOpen, participantCode: "P-test",
+                        apps: [SelectedApp(id: "feed")], at: now)
+        let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try LocalStore(directory: storeURL)
+        try store.transaction { stored in stored = state }
+        XCTAssertEqual(try store.read().activeSession?.reportedAppOpenings, 0)
+
+        let encoder = JSONEncoder()
+        var oldPayload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(state)) as? [String: Any])
+        var sessions = try XCTUnwrap(oldPayload["sessions"] as? [[String: Any]])
+        for key in ["reportedAppOpenings", "interventionOpenings", "belowThresholdOpenings", "suppressedOpenings"] {
+            sessions[0].removeValue(forKey: key)
+        }
+        oldPayload["sessions"] = sessions
+        let oldData = try JSONSerialization.data(withJSONObject: oldPayload)
+        let decoded = try JSONDecoder().decode(SessionDatabase.self, from: oldData)
+        XCTAssertNil(decoded.activeSession?.reportedAppOpenings)
+        XCTAssertNil(decoded.activeSession?.interventionOpenings)
+    }
+
     func testShortcutBackgroundEventIsNoOpWithoutActiveShortcutSession() throws {
         var state = SessionDatabase()
         XCTAssertNil(state.recordShortcutOpen(appID: "feed", returnURL: "instagram://app", at: now))

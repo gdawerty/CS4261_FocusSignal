@@ -625,7 +625,11 @@ private struct ActiveSessionView: View {
                     ForEach(session.apps, id: \.id) { app in
                         Text("Shortcut alias: \(app.id)").font(.caption.monospaced())
                     }
-                    if let app = session.apps.first, let url = ShortcutAttemptURL.make(appID: app.id, scheme: shortcutURLScheme) {
+                    // This convenience route generates a synthetic event. Keep it out of assigned
+                    // participant sessions and their research opening/intervention counts.
+                    if session.participantCode == nil,
+                       let app = session.apps.first,
+                       let url = ShortcutAttemptURL.make(appID: app.id, scheme: shortcutURLScheme) {
                         Link("Send sample event (test; opens FocusSignal)", destination: url)
                             .accessibilityIdentifier("shortcutTestLink")
                     }
@@ -804,6 +808,16 @@ private struct SessionResultsView: View {
                 LabeledContent("Session duration", value: metrics.sessionDurationSeconds.map {
                     "\(Int(($0 / 60).rounded())) minutes"
                 } ?? "—")
+                if session.mode == .shortcuts {
+                    LabeledContent("Reported app openings", value: metrics.reportedAppOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Openings that triggered interventions", value: metrics.interventionOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Below threshold", value: metrics.belowThresholdOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Suppressed by cooldown or pending prompt", value: metrics.suppressedOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Interventions per reported opening", value: metrics.interventionsPerReportedOpening.map { percentage($0) } ?? "Unknown")
+                    LabeledContent("Interventions per hour", value: metrics.interventionsPerHour.map { String(format: "%.2f", $0) } ?? "Unknown")
+                    Text("These counts include only selected-app opens reported by configured Shortcuts automations. They are not complete device activity or screen time. An app reopening caused by Continue can also generate a report.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 LabeledContent("Trigger episodes", value: "\(metrics.triggerCount)").accessibilityIdentifier("results.triggers")
                 LabeledContent("Go Back", value: "\(metrics.goBackCount) (\(percentage(metrics.goBackFraction)))").accessibilityIdentifier("results.goBack")
                 LabeledContent("Continue", value: "\(metrics.continueCount) (\(percentage(metrics.continueFraction)))").accessibilityIdentifier("results.continue")

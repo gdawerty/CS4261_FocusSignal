@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch, Mock
 from datetime import datetime
+from pydantic import ValidationError
 from app import create_app
 from schema import metrics
 U='11111111-1111-4111-8111-111111111111';S='22222222-2222-4222-8222-222222222222';T='33333333-3333-4333-8333-333333333333';D='44444444-4444-4444-8444-444444444444'
@@ -75,6 +76,42 @@ class APITests(unittest.TestCase):
  def test_optional_feedback_does_not_break_older_uploads(self):
   s=sample()['session'];r=metrics(s,datetime.fromisoformat('2026-11-27T12:02:00+00:00'))
   self.assertFalse(r['ended_early']);self.assertIsNone(r['end_reason']);self.assertIsNone(r['returned_to_task'])
+ def test_legacy_opening_measurements_remain_unknown(self):
+  r=metrics(sample()['session'],datetime.fromisoformat('2026-11-27T12:02:00+00:00'))
+  self.assertIsNone(r['reported_app_openings']);self.assertIsNone(r['intervention_openings'])
+  self.assertIsNone(r['below_threshold_openings']);self.assertIsNone(r['suppressed_openings'])
+  self.assertIsNone(r['interventions_per_opening']);self.assertIsNone(r['interventions_per_hour'])
+ def test_opening_metrics_validate_and_use_completed_session_time(self):
+  s=sample()['session'];s.update(status='completed',endedAt='2026-11-27T12:02:00Z',
+    reportedAppOpenings=5,interventionOpenings=1,belowThresholdOpenings=2,suppressedOpenings=2)
+  r=metrics(s,datetime.fromisoformat('2026-11-27T12:05:00+00:00'))
+  self.assertEqual(r['reported_app_openings'],5);self.assertEqual(r['intervention_openings'],1)
+  self.assertEqual(r['below_threshold_openings'],2);self.assertEqual(r['suppressed_openings'],2)
+  self.assertEqual(r['interventions_per_opening'],0.2);self.assertEqual(r['interventions_per_hour'],30)
+ def test_invalid_or_partial_opening_counters_are_rejected(self):
+  for changes in (
+   {'reportedAppOpenings':5,'interventionOpenings':1,'belowThresholdOpenings':2,'suppressedOpenings':1},
+   {'reportedAppOpenings':5,'interventionOpenings':1,'belowThresholdOpenings':2},
+   {'reportedAppOpenings':5,'interventionOpenings':0,'belowThresholdOpenings':3,'suppressedOpenings':2},
+  ):
+   data=sample()['session'];data.update(changes)
+   with self.assertRaises(ValidationError): metrics(data,datetime.fromisoformat('2026-11-27T12:05:00+00:00'))
+ def test_opening_counters_are_not_added_again_on_upload_retry(self):
+  # The API forwards a stable session snapshot; database revision/idempotency, not additive
+  # event writes, preserves the same counters on a retry.
+  from unittest.mock import patch
+  with patch('app.requests.request') as upstream:
+   data=sample();data['session'].update(reportedAppOpenings=1,interventionOpenings=1,
+                                      belowThresholdOpenings=0,suppressedOpenings=0)
+   upstream.side_effect=[reply({'id':U}),reply(ENROLLMENT),reply('saved'),
+                         reply({'id':U}),reply(ENROLLMENT),reply('duplicate')]
+   first=self.c.put('/api/sessions/'+S,headers=self.h,json=data)
+   second=self.c.put('/api/sessions/'+S,headers=self.h,json=data)
+   self.assertEqual(first.status_code,200);self.assertEqual(second.status_code,200)
+   self.assertEqual(second.json['status'],'duplicate')
+   saved_payloads=[call.kwargs['json']['p_data'] for call in upstream.call_args_list if call.kwargs.get('json',{}).get('p_data')]
+   self.assertEqual(saved_payloads[0],saved_payloads[1])
+   self.assertEqual(saved_payloads[1]['reportedAppOpenings'],1)
  @patch('app.requests.request')
  def test_admin_results_expose_feedback_and_early_end(self,m):
   s=sample()['session'];s.update(status='completed',endedAt='2026-11-27T12:02:00Z',endReason='neededBreak',ratings={'usefulness':4,'annoyance':2,'returnedToTask':'partly'})

@@ -61,6 +61,7 @@ final class ShortcutAutomationSetupTests: XCTestCase {
         _ = try database.start(title: "Study", mode: .shortcuts,
                                configuration: .init(attemptThreshold: 1),
                                experimentCondition: .everyOpen,
+                               participantCode: "P-test",
                                apps: [SelectedApp(id: "instagram")], at: started)
 
         let isVerification = setup.consumeVerificationEvent(for: "instagram", at: started.addingTimeInterval(1))
@@ -72,6 +73,8 @@ final class ShortcutAutomationSetupTests: XCTestCase {
         XCTAssertTrue(database.activeSession?.triggers.isEmpty == true)
         XCTAssertNil(database.activeSession?.pendingTriggerID)
         XCTAssertTrue(database.activeSession?.attemptTimes.isEmpty == true)
+        XCTAssertEqual(database.activeSession?.reportedAppOpenings, 0)
+        XCTAssertEqual(database.activeSession?.interventionOpenings, 0)
     }
 
     func testExpiredOrCancelledVerificationDoesNotConfirm() {

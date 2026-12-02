@@ -60,6 +60,10 @@ Shortcuts does not provide a reliable source marker for an app-open event. There
 
 An event only counts when the automation sends it with the alias selected in the active session. With no session, the event is ignored and FocusSignal does not come forward. FocusSignal does not block the opened app.
 
+For newly instrumented, assigned study sessions, each valid selected-app report increments the session's total once and is classified as one of: **intervention-triggering**, **below threshold**, or **suppressed by cooldown/pending intervention**. The counts are saved in the existing session record and uploaded as part of its revisioned snapshot; retries do not add events a second time. Older sessions without these fields display as unknown. App names, stable aliases, and return URLs remain local and are not uploaded.
+
+The dashboard compares total reported openings, intervention-causing openings per reported opening, and interventions per recorded hour in ended measured sessions (including early endings). It also groups usage by pseudonymous participant across study days. These are configured Shortcut reports only—not full device activity, app time, or total screen time. An app reopening caused by Continue is indistinguishable from a separate app open and may be counted. The local **Send sample event** convenience link is unavailable during assigned participant sessions and must not be used as study data.
+
 ## 5. Troubleshooting
 
 - **Nothing happens:** confirm the automation's app trigger is the real target app, is set to **Run Immediately**, and uses the intended action. Confirm the matching profile is enabled and selected in the active session.

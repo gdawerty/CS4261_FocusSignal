@@ -32,6 +32,12 @@ const session = (overrides: Partial<SessionRow> = {}): SessionRow => ({
   usefulness: 4,
   annoyance: 2,
   duration_seconds: 1200,
+  reported_app_openings: 5,
+  intervention_openings: 3,
+  below_threshold_openings: 2,
+  suppressed_openings: 0,
+  interventions_per_opening: 0.6,
+  interventions_per_hour: 9,
   continue_takingBreak: 0,
   continue_needSomething: 1,
   continue_browsing: 1,
@@ -69,6 +75,9 @@ describe("study dashboard", () => {
 
     await screen.findByText("Loaded 2 sessions.");
     expect(screen.getByRole("heading", { name: "Study operations" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "App-opening outcomes" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Reported openings across study days" })).toBeTruthy();
+    expect(screen.getByText("Interventions per opening")).toBeTruthy();
     expect(screen.queryByText("Not instrumented yet")).toBeNull();
     expect(screen.queryByText("current data coverage")).toBeNull();
     expect(screen.getByRole("heading", { name: "Condition order" })).toBeTruthy();
@@ -77,7 +86,8 @@ describe("study dashboard", () => {
     expect(screen.queryByText("Simulated")).toBeNull();
     const summary = screen.getByText((_, element) => element?.classList.contains("summary-line") ?? false);
     expect(summary.textContent).toContain("1 session in this view");
-    const table = screen.getByRole("table");
+    const tables = screen.getAllByRole("table");
+    const table = tables[tables.length - 1];
     expect(within(table).getByText("P-01")).toBeTruthy();
     expect(within(table).queryByText("P-02")).toBeNull();
 

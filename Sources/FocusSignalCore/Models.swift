@@ -416,6 +416,12 @@ public struct FocusSession: Codable, Equatable, Identifiable, Sendable {
     public var decisions: [DecisionRecord] = []
     public var pendingTriggerID: UUID?
     public var ratings: SessionRatings?
+    /// Optional for backward compatibility. Nil means this session predates open instrumentation
+    /// or is not a real Shortcuts study session; zero is a measured session with no reported opens.
+    public var reportedAppOpenings: Int?
+    public var interventionOpenings: Int?
+    public var belowThresholdOpenings: Int?
+    public var suppressedOpenings: Int?
 
     public var pendingTrigger: TriggerRecord? {
         triggers.first { $0.id == pendingTriggerID }
@@ -447,6 +453,10 @@ public struct SessionMetrics: Equatable, Sendable {
     public let reopenedAfterGoBackCount: Int
     public let noReopenObservedCount: Int
     public let incompleteFollowUpCount: Int
+    public let reportedAppOpenings: Int?
+    public let interventionOpenings: Int?
+    public let belowThresholdOpenings: Int?
+    public let suppressedOpenings: Int?
     public var decisionCount: Int { goBackCount + continueCount }
     public var goBackFraction: Double? {
         decisionCount == 0 ? nil : Double(goBackCount) / Double(decisionCount)
@@ -463,6 +473,18 @@ public struct SessionMetrics: Equatable, Sendable {
     public var reopenRate: Double? {
         let completedCount = reopenedAfterGoBackCount + noReopenObservedCount
         return completedCount == 0 ? nil : Double(reopenedAfterGoBackCount) / Double(completedCount)
+    }
+    /// Intervention-causing app-open reports divided by all reported app-open events.
+    public var interventionsPerReportedOpening: Double? {
+        guard let reportedAppOpenings, reportedAppOpenings > 0,
+              let interventionOpenings else { return nil }
+        return Double(interventionOpenings) / Double(reportedAppOpenings)
+    }
+    /// Trigger episodes per hour of completed session time. Active sessions have no final rate.
+    public var interventionsPerHour: Double? {
+        guard reportedAppOpenings != nil, let interventionOpenings,
+              let sessionDurationSeconds, sessionDurationSeconds > 0 else { return nil }
+        return Double(interventionOpenings) / (sessionDurationSeconds / 3_600)
     }
     public init(session: FocusSession, asOf date: Date = Date()) {
         triggerCount = session.triggers.count
@@ -491,5 +513,9 @@ public struct SessionMetrics: Equatable, Sendable {
         incompleteFollowUpCount = trackedDecisions.filter {
             $0.reopenedAt == nil && $0.reopenObservationEndsAt.map { observedThrough < $0 } == true
         }.count
+        reportedAppOpenings = session.reportedAppOpenings
+        interventionOpenings = session.interventionOpenings
+        belowThresholdOpenings = session.belowThresholdOpenings
+        suppressedOpenings = session.suppressedOpenings
     }
 }
