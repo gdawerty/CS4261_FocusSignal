@@ -81,7 +81,9 @@ final class FocusSignalUITests: XCTestCase {
         XCTAssertTrue(yesOption.waitForExistence(timeout: 5))
         yesOption.tap()
         let autosaveStatus = app.staticTexts["feedback.autosaveStatus"]
+        for _ in 0..<4 where !autosaveStatus.isHittable { app.swipeUp() }
         XCTAssertTrue(autosaveStatus.waitForExistence(timeout: 5))
+        XCTAssertTrue(autosaveStatus.isHittable)
         XCTAssertTrue(autosaveStatus.label.contains("saved"))
         XCTAssertFalse(app.buttons["saveRatings"].exists, "Feedback should not require a manual save button")
         app.terminate()
