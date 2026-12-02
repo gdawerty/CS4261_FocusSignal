@@ -147,30 +147,44 @@ private struct ManageDistractingAppsView: View {
                     ContentUnavailableView("No Apps Saved", systemImage: "square.stack.3d.up", description: Text("Add a preset or create a custom profile."))
                 }
                 ForEach(model.appProfiles.profiles) { profile in
-                    HStack(spacing: 12) {
-                        Button {
-                            editorRoute = AppProfileEditorRoute(alias: profile.alias)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(profile.displayName).font(.headline).foregroundStyle(.primary)
-                                Text(profile.alias).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                if !profile.isEnabled {
-                                    Text("Disabled for new sessions").font(.caption2).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            Button {
+                                editorRoute = AppProfileEditorRoute(alias: profile.alias)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(profile.displayName).font(.headline).foregroundStyle(.primary)
+                                    Text(profile.alias).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    if !profile.isEnabled {
+                                        Text("Disabled for new sessions").font(.caption2).foregroundStyle(.secondary)
+                                    }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("appProfile.edit.\(profile.alias)")
+                            Toggle("Enable \(profile.displayName)", isOn: Binding(
+                                get: { profile.isEnabled },
+                                set: { setEnabled($0, alias: profile.alias) }
+                            ))
+                            .labelsHidden()
+                            .accessibilityIdentifier("appProfile.enabled.\(profile.alias)")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("appProfile.edit.\(profile.alias)")
-                        Toggle("Enable \(profile.displayName)", isOn: Binding(
-                            get: { profile.isEnabled },
-                            set: { setEnabled($0, alias: profile.alias) }
-                        ))
-                        .labelsHidden()
-                        .accessibilityIdentifier("appProfile.enabled.\(profile.alias)")
+                        NavigationLink {
+                            ShortcutAutomationGuideView(model: model, alias: profile.alias)
+                        } label: {
+                            HStack {
+                                Label("Automation setup", systemImage: "bolt.horizontal.circle")
+                                Spacer(minLength: 8)
+                                AutomationVerificationBadge(status: model.automationVerificationStatus(alias: profile.alias))
+                                    .font(.caption)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .accessibilityIdentifier("automationSetup.\(profile.alias)")
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             } header: {
                 Text("Saved app profiles")
@@ -178,7 +192,7 @@ private struct ManageDistractingAppsView: View {
                 Text("Renaming a profile does not change its alias. Existing automations must keep using that alias.")
             }
             Section("Using a profile with Shortcuts") {
-                Text("For each app, create an App → Is Opened personal automation. Set the Record FocusSignal App Open action’s alias to the value shown above. Keep your existing Boolean flow: if the action returns true, open focussignal-shortcuts://intervention; if false, do nothing.")
+                Text("Open Automation Setup for each profile for version-specific steps. iOS 26 and later can use the single Activate FocusSignal action; earlier versions and devices can use the existing conditional-URL fallback. You still create one Personal Automation per real app.")
                 Text("App names, aliases and return URLs are saved only on this device. A saved return URL overrides the automation’s Return URL field; if the saved URL is blank, the automation value remains the fallback.")
                     .font(.footnote).foregroundStyle(.secondary)
             }

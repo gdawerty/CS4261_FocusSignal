@@ -85,6 +85,24 @@ public struct ShortcutAppProfileCatalog: Codable, Equatable, Sendable {
         profiles.first { $0.alias == alias }
     }
 
+    /// Profiles exposed as named choices in the Shortcuts App Intent parameter picker.
+    /// Disabled profiles are omitted, but renaming never changes the persistent alias.
+    public func intentProfiles(matching query: String? = nil) -> [ShortcutAppProfile] {
+        let profiles = enabledProfiles
+        guard let query = query?.trimmingCharacters(in: .whitespacesAndNewlines), !query.isEmpty else {
+            return profiles
+        }
+        return profiles.filter {
+            $0.displayName.localizedStandardContains(query) || $0.alias.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    /// Resolve persistent Shortcuts entity identifiers while preserving the caller's order.
+    public func intentProfiles(forAliases aliases: [String]) -> [ShortcutAppProfile] {
+        let enabledByAlias = Dictionary(uniqueKeysWithValues: enabledProfiles.map { ($0.alias, $0) })
+        return aliases.compactMap { enabledByAlias[$0] }
+    }
+
     /// Add a preset with its stable, readable alias. The alias is never derived from its name.
     public mutating func addPreset(_ preset: ShortcutAppPreset) throws {
         guard profile(forAlias: preset.alias) == nil else { throw ShortcutAppProfileError.duplicatePreset }

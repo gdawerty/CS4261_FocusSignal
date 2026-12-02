@@ -140,6 +140,7 @@ final class FocusSignalUITests: XCTestCase {
         for _ in 0..<8 where !done.isHittable { app.swipeUp() }
         XCTAssertTrue(done.isHittable)
         done.tap()
+        XCTAssertTrue(app.buttons["setupSession"].waitForExistence(timeout: 5), "Done should return to the home screen")
 
         let allSessions = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "View All Past Sessions")
@@ -197,6 +198,39 @@ final class FocusSignalUITests: XCTestCase {
         XCTAssertTrue(instagramEvent.waitForExistence(timeout: 5))
         instagramEvent.tap()
         XCTAssertTrue(app.staticTexts["attemptCount"].label.contains("1"))
+    }
+
+    func testAutomationGuideVerificationRequestPersistsAndCanBeCancelled() {
+        let manage = app.buttons["manageDistractingApps"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        manage.tap()
+
+        let setup = app.buttons["automationSetup.feed"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5))
+        setup.tap()
+        XCTAssertTrue(app.staticTexts["Before you start"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Create one automation for Social feed")).firstMatch.exists)
+
+        let verify = app.buttons["automation.verify.feed"]
+        for _ in 0..<6 where !verify.isHittable { app.swipeUp() }
+        XCTAssertTrue(verify.waitForExistence(timeout: 5))
+        XCTAssertTrue(verify.isHittable)
+        verify.tap()
+        XCTAssertTrue(app.staticTexts["Waiting for app open"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        app.buttons["manageDistractingApps"].tap()
+        app.buttons["automationSetup.feed"].tap()
+        let waitingStatus = app.staticTexts["Waiting for app open"]
+        for _ in 0..<8 where !waitingStatus.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitingStatus.waitForExistence(timeout: 5),
+                      "The outstanding verification request is local and survives relaunch")
+        let cancel = app.buttons["automation.cancelVerification"]
+        for _ in 0..<6 where !cancel.isHittable { app.swipeUp() }
+        cancel.tap()
+        XCTAssertTrue(app.staticTexts["Not verified"].waitForExistence(timeout: 5))
     }
 
     func testShortcutURLEventsOpenFrictionAtConfiguredThreshold() {
