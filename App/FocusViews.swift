@@ -60,6 +60,17 @@ private struct HomeView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("Distracting apps") {
+                NavigationLink {
+                    ManageDistractingAppsView(model: model)
+                } label: {
+                    Label("Manage Distracting Apps", systemImage: "square.stack.3d.up")
+                        .foregroundStyle(.indigo)
+                }
+                .accessibilityIdentifier("manageDistractingApps")
+                Text("Save app profiles and choose which ones to include in each focus session.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Recent sessions") {
                 if model.database.sessions.isEmpty {
                     Text("No focus sessions recorded yet.").foregroundStyle(.secondary).font(.subheadline)
@@ -112,6 +123,234 @@ private struct HomeView: View {
         .task {
             model.fetchFromCloud()
         }
+    }
+}
+
+private struct AppProfileEditorRoute: Identifiable {
+    let alias: String?
+    var id: String { alias ?? "new-custom-app" }
+}
+
+private struct ManageDistractingAppsView: View {
+    @ObservedObject var model: SessionViewModel
+    @State private var editorRoute: AppProfileEditorRoute?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        List {
+            Section {
+                Text("These profiles are labels for your own Shortcuts automations. FocusSignal does not scan your phone or detect installed apps automatically.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Section {
+                if model.appProfiles.profiles.isEmpty {
+                    ContentUnavailableView("No Apps Saved", systemImage: "square.stack.3d.up", description: Text("Add a preset or create a custom profile."))
+                }
+                ForEach(model.appProfiles.profiles) { profile in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            Button {
+                                editorRoute = AppProfileEditorRoute(alias: profile.alias)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(profile.displayName).font(.headline).foregroundStyle(.primary)
+                                    Text(profile.alias).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    if !profile.isEnabled {
+                                        Text("Disabled for new sessions").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("appProfile.edit.\(profile.alias)")
+                            Toggle("Enable \(profile.displayName)", isOn: Binding(
+                                get: { profile.isEnabled },
+                                set: { setEnabled($0, alias: profile.alias) }
+                            ))
+                            .labelsHidden()
+                            .accessibilityIdentifier("appProfile.enabled.\(profile.alias)")
+                        }
+                        NavigationLink {
+                            ShortcutAutomationGuideView(model: model, alias: profile.alias)
+                        } label: {
+                            HStack {
+                                Label("Automation setup", systemImage: "bolt.horizontal.circle")
+                                Spacer(minLength: 8)
+                                AutomationVerificationBadge(status: model.automationVerificationStatus(alias: profile.alias))
+                                    .font(.caption)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .accessibilityIdentifier("automationSetup.\(profile.alias)")
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: {
+                Text("Saved app profiles")
+            } footer: {
+                Text("Renaming a profile does not change its alias. Existing automations must keep using that alias.")
+            }
+            Section("Using a profile with Shortcuts") {
+                Text("Open Automation Setup for each profile for version-specific steps. iOS 26 and later can use the single Activate FocusSignal action; earlier versions and devices can use the existing conditional-URL fallback. You still create one Personal Automation per real app.")
+                Text("App names, aliases and return URLs are saved only on this device. A saved return URL overrides the automation’s Return URL field; if the saved URL is blank, the automation value remains the fallback.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Distracting Apps")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Section("Add a preset") {
+                        ForEach(ShortcutAppPreset.allCases) { preset in
+                            Button(preset.displayName) { addPreset(preset) }
+                                .disabled(model.appProfiles.profile(forAlias: preset.alias) != nil)
+                        }
+                    }
+                    Button("Add Custom App…", systemImage: "plus") {
+                        editorRoute = AppProfileEditorRoute(alias: nil)
+                    }
+                } label: {
+                    Label("Add App", systemImage: "plus")
+                }
+                .accessibilityIdentifier("addAppProfile")
+            }
+        }
+        .sheet(item: $editorRoute) { route in
+            NavigationStack {
+                AppProfileEditorView(
+                    model: model,
+                    profile: route.alias.flatMap { model.appProfiles.profile(forAlias: $0) }
+                )
+            }
+        }
+        .alert("App profiles", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func addPreset(_ preset: ShortcutAppPreset) {
+        do { try model.addAppPreset(preset) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    private func setEnabled(_ enabled: Bool, alias: String) {
+        do { try model.setAppEnabled(enabled, alias: alias) }
+        catch { errorMessage = error.localizedDescription }
+    }
+}
+
+private struct AppProfileEditorView: View {
+    @ObservedObject var model: SessionViewModel
+    let profile: ShortcutAppProfile?
+    @Environment(\.dismiss) private var dismiss
+    @State private var displayName: String
+    @State private var returnURL: String
+    @State private var isEnabled: Bool
+    @State private var copied = false
+    @State private var errorMessage: String?
+    @State private var confirmingDelete = false
+
+    init(model: SessionViewModel, profile: ShortcutAppProfile?) {
+        self.model = model
+        self.profile = profile
+        _displayName = State(initialValue: profile?.displayName ?? "")
+        _returnURL = State(initialValue: profile?.returnURL ?? "")
+        _isEnabled = State(initialValue: profile?.isEnabled ?? true)
+    }
+
+    var body: some View {
+        Form {
+            Section("App profile") {
+                TextField("Display name", text: $displayName)
+                    .textInputAutocapitalization(.words)
+                    .accessibilityIdentifier("appProfile.displayName")
+                if let profile {
+                    LabeledContent("Shortcuts alias", value: profile.alias)
+                        .font(.caption.monospaced())
+                        .accessibilityIdentifier("appProfile.alias")
+                    Button(copied ? "Alias copied" : "Copy alias") {
+                        UIPasteboard.general.string = profile.alias
+                        copied = true
+                    }
+                    .accessibilityIdentifier("appProfile.copyAlias")
+                    Toggle("Enabled for new sessions", isOn: $isEnabled)
+                        .accessibilityIdentifier("appProfile.editorEnabled")
+                } else {
+                    Text("FocusSignal will create a stable alias when you save. Use that alias in the Shortcuts action.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Section("Optional return URL") {
+                TextField("For example, instagram://app", text: $returnURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .accessibilityIdentifier("appProfile.returnURL")
+                if let suggestedURL = profile?.preset?.suggestedReturnURL,
+                   returnURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("Use suggested return URL") { returnURL = suggestedURL }
+                        .accessibilityIdentifier("appProfile.useSuggestedReturnURL")
+                    Text("Suggested: \(suggestedURL)")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Text("This is only used after Continue. Preset links are editable suggestions; third-party app routing can vary. If left blank, FocusSignal uses the Return URL already set in that app’s automation, if any.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if profile != nil {
+                Section {
+                    Button("Delete App Profile", role: .destructive) { confirmingDelete = true }
+                        .accessibilityIdentifier("appProfile.delete")
+                }
+            }
+        }
+        .navigationTitle(profile == nil ? "Custom App" : "Edit App")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save).accessibilityIdentifier("appProfile.save")
+            }
+        }
+        .confirmationDialog("Delete this app profile?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete App Profile", role: .destructive) { deleteProfile() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes it from future selections and Shortcuts profile management. Existing session records and active-session aliases are unchanged.")
+        }
+        .alert("Could Not Save App Profile", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func save() {
+        do {
+            if let profile {
+                try model.editAppProfile(alias: profile.alias, displayName: displayName,
+                                         isEnabled: isEnabled, returnURL: returnURL)
+            } else {
+                _ = try model.addCustomApp(displayName: displayName, returnURL: returnURL)
+            }
+            dismiss()
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func deleteProfile() {
+        guard let profile else { return }
+        do {
+            try model.deleteAppProfile(alias: profile.alias)
+            dismiss()
+        } catch { errorMessage = error.localizedDescription }
     }
 }
 
@@ -210,7 +449,6 @@ private struct FocusSetupView: View {
     @State private var mode = ScreenTimeRuntime.isShortcutDemoBuild ? TriggerMode.shortcuts : .simulated
     @State private var configuration = SessionConfiguration()
     @State private var selection = FamilyActivitySelection(includeEntireCategory: false)
-    @State private var demoAppIDs = Set(SessionViewModel.demoApps.map(\.id))
     @State private var picking = false
     var body: some View {
         Form {
@@ -256,17 +494,24 @@ private struct FocusSetupView: View {
                     }
                 }
                 Section("Shortcuts app-open automations") {
-                    Text("Make one App → Is Opened automation per distracting app. Add Record FocusSignal App Open and set that app’s alias and optional return URL. If its result is true, open focussignal-shortcuts://intervention; if false, do nothing. No active session, Continue, and cooldown events return false, so FocusSignal stays closed.")
-                    ForEach(SessionViewModel.demoApps, id: \.id) { app in
-                        Toggle(app.name, isOn: Binding(get: { demoAppIDs.contains(app.id) }, set: {
-                            if $0 { demoAppIDs.insert(app.id) } else { demoAppIDs.remove(app.id) }
-                        }))
-                        if demoAppIDs.contains(app.id) {
-                            Text("Use alias: \(app.id)").font(.caption.monospaced())
+                    Text("Profiles are local labels, not an automatically detected list of installed apps. Create one App → Is Opened automation for each profile, and use its stable alias in Record FocusSignal App Open. Keep the existing If result is true → focussignal-shortcuts://intervention → Open URLs flow.")
+                    NavigationLink("Manage Distracting Apps") {
+                        ManageDistractingAppsView(model: model)
+                    }
+                    .accessibilityIdentifier("manageDistractingAppsFromSetup")
+                    ForEach(model.appProfiles.enabledProfiles) { profile in
+                        Toggle(profile.displayName, isOn: Binding(
+                            get: { model.appProfiles.selectedAliases.contains(profile.alias) },
+                            set: { updateSelection($0, alias: profile.alias) }
+                        ))
+                        .accessibilityIdentifier("setupApp.\(profile.alias)")
+                        if model.appProfiles.selectedAliases.contains(profile.alias) {
+                            Text("Shortcuts alias: \(profile.alias)").font(.caption.monospaced())
                         }
                     }
-                    Text("Optional Instagram return URL to try: instagram://app. This is an undocumented app link; verify it on your iPhone. Leave Return URL blank to switch back manually.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    if model.selectedAppAliases.isEmpty {
+                        Text("Select at least one enabled app to start a session.").font(.footnote).foregroundStyle(.red)
+                    }
                 }
             } else if mode == .simulated {
                 Section {
@@ -277,10 +522,15 @@ private struct FocusSetupView: View {
                             Text(condition.title).tag(condition)
                         }
                     }.pickerStyle(.segmented).accessibilityIdentifier("localTestCondition")
-                    ForEach(SessionViewModel.demoApps, id: \.id) { app in
-                        Toggle(app.name, isOn: Binding(get: { demoAppIDs.contains(app.id) }, set: {
-                            if $0 { demoAppIDs.insert(app.id) } else { demoAppIDs.remove(app.id) }
-                        }))
+                    NavigationLink("Manage Distracting Apps") {
+                        ManageDistractingAppsView(model: model)
+                    }
+                    ForEach(model.appProfiles.enabledProfiles) { profile in
+                        Toggle(profile.displayName, isOn: Binding(
+                            get: { model.appProfiles.selectedAliases.contains(profile.alias) },
+                            set: { updateSelection($0, alias: profile.alias) }
+                        ))
+                        .accessibilityIdentifier("setupApp.\(profile.alias)")
                     }
                     Picker("Cooldown after a decision", selection: $configuration.cooldownSeconds) {
                         Text("None (demo)").tag(0.0)
@@ -322,10 +572,10 @@ private struct FocusSetupView: View {
                 Button("Start Focus Session") {
                     if model.start(title: title, mode: mode, configuration: configuration,
                                    experimentCondition: mode == .simulated || model.allowsDeveloperConditionOverride ? experimentCondition : nil,
-                                   selection: selection, demoAppIDs: demoAppIDs) { dismiss() }
+                                   selection: selection, demoAppIDs: model.selectedAppAliases) { dismiss() }
                 }.accessibilityIdentifier("startFocusSession")
                     .disabled(mode == .simulated || mode == .shortcuts
-                              ? (demoAppIDs.isEmpty || (mode == .shortcuts && !model.allowsDeveloperConditionOverride &&
+                              ? (model.selectedAppAliases.isEmpty || (mode == .shortcuts && !model.allowsDeveloperConditionOverride &&
                                  (cloud.userID == nil || cloud.participantEnrollment?.ownerID != cloud.userID ||
                                   cloud.participantEnrollment == nil || !model.studyConsent)))
                               : (!model.canMonitor || !ScreenTimeRuntime.authorized || selection.applicationTokens.isEmpty || !selection.categoryTokens.isEmpty || !selection.webDomainTokens.isEmpty ||
@@ -335,6 +585,11 @@ private struct FocusSetupView: View {
         .navigationTitle("Set up focus")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .familyActivityPicker(isPresented: $picking, selection: $selection)
+    }
+
+    private func updateSelection(_ selected: Bool, alias: String) {
+        do { try model.setAppSelected(selected, alias: alias) }
+        catch { model.errorMessage = error.localizedDescription }
     }
 }
 
@@ -370,7 +625,11 @@ private struct ActiveSessionView: View {
                     ForEach(session.apps, id: \.id) { app in
                         Text("Shortcut alias: \(app.id)").font(.caption.monospaced())
                     }
-                    if let app = session.apps.first, let url = ShortcutAttemptURL.make(appID: app.id, scheme: shortcutURLScheme) {
+                    // This convenience route generates a synthetic event. Keep it out of assigned
+                    // participant sessions and their research opening/intervention counts.
+                    if session.participantCode == nil,
+                       let app = session.apps.first,
+                       let url = ShortcutAttemptURL.make(appID: app.id, scheme: shortcutURLScheme) {
                         Link("Send sample event (test; opens FocusSignal)", destination: url)
                             .accessibilityIdentifier("shortcutTestLink")
                     }
@@ -409,8 +668,9 @@ private struct DeveloperPanel: View {
                 if let session = model.active {
                     Text("Rule: \(session.configuration.attemptThreshold) attempts / \(Int(session.configuration.windowSeconds)) seconds; cooldown \(Int(session.configuration.cooldownSeconds)) seconds")
                         .font(.footnote).foregroundStyle(.secondary)
-                    ForEach(SessionViewModel.demoApps, id: \.id) { app in
-                        Button("Simulate \(app.name)") { model.attempt(appID: app.id) }
+                    ForEach(session.apps) { app in
+                        let name = model.appProfiles.profile(forAlias: app.id)?.displayName ?? app.id
+                        Button("Simulate \(name)") { model.attempt(appID: app.id) }
                             .accessibilityIdentifier("simulate.\(app.id)")
                     }
                     Button("Simulate productive app (ignored)") { model.attempt(appID: "productive") }
@@ -505,12 +765,17 @@ private struct FrictionView: View {
 
 private struct SessionResultsView: View {
     @ObservedObject var model: SessionViewModel
+    @ObservedObject private var cloud = SupabaseManager.shared
     @Environment(\.dismiss) private var dismiss
     let sessionID: UUID
     @State private var usefulness = 3
     @State private var annoyance = 3
     @State private var endReason = ""
     @State private var returnedToTask = ""
+    @State private var hasLoadedFeedback = false
+    @State private var lastSavedFeedback: SessionFeedbackDraft?
+    @State private var feedbackSaveTask: Task<Void, Never>?
+    @State private var feedbackSaveMessage: String?
     func percentage(_ fraction: Double?) -> String { fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—" }
 
     var body: some View {
@@ -543,6 +808,16 @@ private struct SessionResultsView: View {
                 LabeledContent("Session duration", value: metrics.sessionDurationSeconds.map {
                     "\(Int(($0 / 60).rounded())) minutes"
                 } ?? "—")
+                if session.mode == .shortcuts {
+                    LabeledContent("Reported app openings", value: metrics.reportedAppOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Openings that triggered interventions", value: metrics.interventionOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Below threshold", value: metrics.belowThresholdOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Suppressed by cooldown or pending prompt", value: metrics.suppressedOpenings.map { String($0) } ?? "Unknown")
+                    LabeledContent("Interventions per reported opening", value: metrics.interventionsPerReportedOpening.map { percentage($0) } ?? "Unknown")
+                    LabeledContent("Interventions per hour", value: metrics.interventionsPerHour.map { String(format: "%.2f", $0) } ?? "Unknown")
+                    Text("These counts include only selected-app opens reported by configured Shortcuts automations. They are not complete device activity or screen time. An app reopening caused by Continue can also generate a report.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 LabeledContent("Trigger episodes", value: "\(metrics.triggerCount)").accessibilityIdentifier("results.triggers")
                 LabeledContent("Go Back", value: "\(metrics.goBackCount) (\(percentage(metrics.goBackFraction)))").accessibilityIdentifier("results.goBack")
                 LabeledContent("Continue", value: "\(metrics.continueCount) (\(percentage(metrics.continueFraction)))").accessibilityIdentifier("results.continue")
@@ -610,7 +885,9 @@ private struct SessionResultsView: View {
             }
             Section("Post-session feedback") {
                 Picker("Usefulness", selection: $usefulness) { ForEach(1...5, id: \.self) { Text("\($0)").tag($0) } }
+                    .accessibilityIdentifier("feedback.usefulness")
                 Picker("Annoyance", selection: $annoyance) { ForEach(1...5, id: \.self) { Text("\($0)").tag($0) } }
+                    .accessibilityIdentifier("feedback.annoyance")
                 Picker("Did you return to your intended task?", selection: $returnedToTask) {
                     Text("Prefer not to answer").tag("")
                     ForEach(TaskReturnReport.allCases, id: \.self) { answer in
@@ -625,15 +902,11 @@ private struct SessionResultsView: View {
                         }
                     }.accessibilityIdentifier("endReasonPicker")
                 }
-                Text("Task return and early-ending reasons are optional self-reports.")
+                Text("Feedback saves automatically on this device. Consented study sessions sync changes to the dashboard when online. Task return and early-ending reasons are optional self-reports.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button(session.ratings == nil ? "Save Feedback" : "Update Feedback") {
-                    model.rate(sessionID: session.id, usefulness: usefulness, annoyance: annoyance,
-                               endReason: SessionEndReason(rawValue: endReason),
-                               returnedToTask: TaskReturnReport(rawValue: returnedToTask))
-                }
-                    .accessibilityIdentifier("saveRatings")
-                if session.ratings != nil { Text("Feedback saved on this device.").accessibilityIdentifier("ratingsSaved") }
+                Text(feedbackSaveMessage ?? feedbackStatus(for: session))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("feedback.autosaveStatus")
             }
             Button("Done") {
                 if model.presentedResultsID == session.id {
@@ -650,8 +923,67 @@ private struct SessionResultsView: View {
             annoyance = session.ratings?.annoyance ?? 3
             endReason = session.endReason?.rawValue ?? ""
             returnedToTask = session.ratings?.returnedToTask?.rawValue ?? ""
+            lastSavedFeedback = session.ratings == nil ? nil : currentFeedback
+            hasLoadedFeedback = true
+        }
+        .onChange(of: usefulness) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onChange(of: annoyance) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onChange(of: endReason) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onChange(of: returnedToTask) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onDisappear {
+            feedbackSaveTask?.cancel()
+            saveFeedbackIfChanged(sessionID: session.id, draft: currentFeedback)
         }
     }
+
+    private var currentFeedback: SessionFeedbackDraft {
+        SessionFeedbackDraft(usefulness: usefulness, annoyance: annoyance,
+                             endReason: endReason, returnedToTask: returnedToTask)
+    }
+
+    private func feedbackStatus(for session: FocusSession) -> String {
+        if let uploadStatus = cloud.statuses[session.id] {
+            return "Feedback saved · study upload: \(uploadStatus)"
+        }
+        return session.ratings == nil
+            ? "Change a response to save feedback automatically."
+            : "Feedback saved on this device."
+    }
+
+    private func scheduleFeedbackAutosave(sessionID: UUID) {
+        guard hasLoadedFeedback else { return }
+        let draft = currentFeedback
+        guard draft != lastSavedFeedback else { return }
+        feedbackSaveTask?.cancel()
+        feedbackSaveMessage = "Saving feedback…"
+        feedbackSaveTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 350_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            saveFeedbackIfChanged(sessionID: sessionID, draft: draft)
+        }
+    }
+
+    private func saveFeedbackIfChanged(sessionID: UUID, draft: SessionFeedbackDraft) {
+        guard hasLoadedFeedback, draft != lastSavedFeedback else { return }
+        let saved = model.rate(sessionID: sessionID, usefulness: draft.usefulness,
+                               annoyance: draft.annoyance,
+                               endReason: SessionEndReason(rawValue: draft.endReason),
+                               returnedToTask: TaskReturnReport(rawValue: draft.returnedToTask))
+        if saved {
+            lastSavedFeedback = draft
+            feedbackSaveMessage = nil
+        } else {
+            feedbackSaveMessage = "Feedback could not be saved. Please try changing a response again."
+        }
+    }
+}
+
+private struct SessionFeedbackDraft: Equatable, Sendable {
+    let usefulness: Int
+    let annoyance: Int
+    let endReason: String
+    let returnedToTask: String
 }
 
 private struct EventLogView: View {

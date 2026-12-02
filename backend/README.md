@@ -69,12 +69,23 @@ visibly rather than overwriting server data.
 
 API exposes intervention counts, decisions, intent counts, ratings, optional early-ending
 reasons, and optional task-return self-reports, session duration, and reopening counts/rates.
+New assigned Shortcuts sessions additionally persist total reported app openings, intervention-
+triggering openings, below-threshold openings, and cooldown/pending-prompt-suppressed openings.
+The API validates that the four counts are complete, nonnegative, sum to the reported total,
+and agree with the recorded intervention triggers. The dashboard derives interventions per
+reported opening and per recorded hour in ended measured sessions (including early endings). Missing counters on older records
+remain null/unknown. These values are stored inside the existing JSONB session payload, so no
+database table or SQL migration is required.
 Early ending is calculated from the actual end time versus the scheduled end, independent
 of whether the participant selected End or Cancel. Go Back rate denominator is decisions, not interventions.
 Intentional interruption rate excludes unsure/unanswered intent. Reopen rate excludes
 incomplete/untracked follow-ups. Observation is limited by the snapshot's `observed_at`
 and session end, never by server wall-clock/upload time. App-open reporting depends on
 working Shortcuts automations; no reopening report is not proof of focus or zero usage.
+App-opening counters represent only selected-app reports received through configured Shortcuts
+automations. They are not complete device activity or screen time. A Continue return-link launch
+can emit another indistinguishable report. Upload retries send the same session revision and do
+not increment counters. App names, aliases, and return URLs are absent from the API DTO.
 Missing ratings are null. Simulated-mode records are excluded from the study dashboard.
 Dashboard CSV exports the currently loaded filtered study sessions.
 

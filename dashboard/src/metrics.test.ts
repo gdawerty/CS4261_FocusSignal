@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { codedParticipantSummary, conditionMetric, conditionOrderSummary, csvForSessions, filterSessions, mean, ratio, utcDay } from "./metrics";
+import { codedParticipantSummary, conditionMetric, conditionOrderSummary, csvForSessions, filterSessions, mean, openingSummary, participantOpeningUsage, ratio, utcDay } from "./metrics";
 import type { Filters, SessionRow } from "./types";
 
 const row = (overrides: Partial<SessionRow> = {}): SessionRow => ({
@@ -30,6 +30,12 @@ const row = (overrides: Partial<SessionRow> = {}): SessionRow => ({
   usefulness: 4,
   annoyance: 2,
   duration_seconds: 1200,
+  reported_app_openings: 5,
+  intervention_openings: 3,
+  below_threshold_openings: 2,
+  suppressed_openings: 0,
+  interventions_per_opening: 0.6,
+  interventions_per_hour: 9,
   continue_takingBreak: 0,
   continue_needSomething: 1,
   continue_browsing: 1,
@@ -81,6 +87,37 @@ describe("dashboard data helpers", () => {
     expect(ratio(1, 4)).toBe(0.25);
   });
 
+  it("aggregates opening outcomes and hourly rates without treating unavailable sessions as zero", () => {
+    const records = [
+      row({ reported_app_openings: 10, intervention_openings: 2, below_threshold_openings: 6, suppressed_openings: 2,
+        interventions: 2, duration_seconds: 3600 }),
+      row({ id: "older", reported_app_openings: null, intervention_openings: null,
+        below_threshold_openings: null, suppressed_openings: null, interventions_per_opening: null,
+        interventions_per_hour: null }),
+    ];
+    expect(openingSummary(records)).toMatchObject({ measuredSessions: 1, shortcutSessions: 2,
+      reportedOpenings: 10, interventionOpenings: 2, belowThresholdOpenings: 6,
+      suppressedOpenings: 2, interventionsPerOpening: 0.2, interventionsPerHour: 2 });
+    expect(conditionMetric(records, "openings")).toMatchObject({ kind: "count", value: 10,
+      measuredSessions: 1, totalSessions: 2 });
+    expect(openingSummary([row({ reported_app_openings: null, intervention_openings: null,
+      below_threshold_openings: null, suppressed_openings: null })]).reportedOpenings).toBeNull();
+  });
+
+  it("summarizes reported app usage per participant across study days", () => {
+    const participants = participantOpeningUsage([
+      row({ reported_app_openings: 4, intervention_openings: 2, below_threshold_openings: 1,
+        suppressed_openings: 1, interventions: 2, duration_seconds: 3600 }),
+      row({ id: "next-day", started_at: "2026-11-21T15:00:00Z", reported_app_openings: 6,
+        intervention_openings: 1, below_threshold_openings: 4, suppressed_openings: 1,
+        interventions: 1, duration_seconds: 3600 }),
+      row({ id: "unknown", participant_code: "Unknown" }),
+    ]);
+    expect(participants).toHaveLength(1);
+    expect(participants[0]).toMatchObject({ participantCode: "P-01", sessionCount: 2, studyDays: 2,
+      openings: { reportedOpenings: 10, interventionOpenings: 3, interventionsPerOpening: 0.3 } });
+  });
+
   it("uses the planned, non-zero denominators for condition metrics", () => {
     const records = [
       row({ status: "completed", ended_early: true, go_back: 1, continued: 1, intentional: 1, distracting: 1, unsure: 3, unanswered: 2, reopened: 1, no_reopen_observed: 1, incomplete_followup: 4 }),
@@ -116,6 +153,8 @@ describe("dashboard data helpers", () => {
   it("exports only the supplied filtered records and protects spreadsheet formulas", () => {
     const csv = csvForSessions([row({ participant_code: "=HYPERLINK(\"https://bad\")" })]);
     expect(csv.split("\r\n")[0]).toContain("assignment_type");
+    expect(csv.split("\r\n")[0]).toContain("reported_app_openings");
+    expect(csv.split("\r\n")[0]).toContain("interventions_per_hour");
     expect(csv).toContain("\"'=HYPERLINK(\"\"https://bad\"\")\"");
     expect(csv.split("\r\n")).toHaveLength(2);
     expect(csvForSessions([]).split("\r\n")).toHaveLength(1);

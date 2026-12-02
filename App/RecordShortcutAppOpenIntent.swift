@@ -22,15 +22,9 @@ struct RecordShortcutAppOpenIntent: AppIntent {
     var returnURL: String
 
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        // Keep this action exclusive to the no-entitlement Shortcut demo target.
-        guard ScreenTimeRuntime.isShortcutDemoBuild else { return .result(value: false) }
-
-        let runtime = try ScreenTimeRuntime()
-        let now = Date()
-        let shouldIntervene = try runtime.mutate(at: now) { state -> Bool in
-            state.recordShortcutOpen(appID: appAlias, returnURL: returnURL, at: now) != nil
-        }
-
-        return .result(value: shouldIntervene)
+        let outcome = try ShortcutAppOpenProcessor.process(alias: appAlias, automationReturnURL: returnURL)
+        // Verification events intentionally return false so the existing If/URL fallback
+        // remains quiet and the verification attempt never enters study records.
+        return .result(value: outcome == .interventionReached)
     }
 }

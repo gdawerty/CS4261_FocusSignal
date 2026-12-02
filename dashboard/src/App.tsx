@@ -8,6 +8,8 @@ import {
   csvForSessions,
   filterSessions,
   mean,
+  openingSummary,
+  participantOpeningUsage,
   ratio,
   sum,
   utcDay,
@@ -92,16 +94,26 @@ function downloadCSV(rows: SessionRow[]) {
 
 function metricLabel(metric: ReturnType<typeof conditionMetric>, key: string): string {
   if (key === "sessions") return String(metric.numerator);
+  if (key === "interventions") return String(metric.numerator);
   if (metric.kind === "rating") return formatRating(metric.value ?? null);
+  if (metric.kind === "count") {
+    return metric.value == null ? "Unknown" : `${metric.value} · ${metric.measuredSessions}/${metric.totalSessions} measured`;
+  }
+  if (metric.kind === "rate") {
+    return metric.value == null ? "Unknown" : `${metric.value.toFixed(2)}/h · ${metric.numerator}/${metric.denominator.toFixed(1)}h`;
+  }
   if (metric.kind === "percent") return `${formatPercent(ratio(metric.numerator, metric.denominator))} · ${metric.numerator}/${metric.denominator}`;
   return "—";
 }
 
-function comparisonWidth(metric: ReturnType<typeof conditionMetric>): number {
+function comparisonWidth(metric: ReturnType<typeof conditionMetric>, maxValue = 1): number {
   if (metric.kind === "rating") return metric.value == null ? 0 : Math.max(0, Math.min(100, metric.value * 20));
   if (metric.kind === "percent") {
     const value = ratio(metric.numerator, metric.denominator);
     return value == null ? 0 : Math.max(0, Math.min(100, value * 100));
+  }
+  if (metric.kind === "count" || metric.kind === "rate") {
+    return metric.value == null ? 0 : Math.max(0, Math.min(100, metric.value / maxValue * 100));
   }
   return 0;
 }
@@ -117,6 +129,10 @@ function MetricCard({ title, value, detail, accent = "blue" }: { title: string; 
 function ComparisonPanel({ rows }: { rows: SessionRow[] }) {
   const comparisons: { key: ConditionMetricKey; label: string; note: string }[] = [
     { key: "sessions", label: "Sessions started", note: "Recorded starts" },
+    { key: "interventions", label: "Total interventions", note: "Recorded intervention episodes" },
+    { key: "openings", label: "Reported app openings", note: "Known Shortcut reports · coverage shown" },
+    { key: "interventionOpeningRate", label: "Interventions per reported opening", note: "Intervention-causing opens / reported opens" },
+    { key: "interventionsPerHour", label: "Interventions per hour", note: "Interventions / recorded hours in ended measured sessions" },
     { key: "early", label: "Early-ended sessions", note: "Ended before scheduled time / ended sessions" },
     { key: "goBack", label: "Go Back decisions", note: "Go Back / all recorded decisions" },
     { key: "intent", label: "Intentional intent share", note: "Intentional / intentional + distracting reports" },
@@ -137,12 +153,13 @@ function ComparisonPanel({ rows }: { rows: SessionRow[] }) {
     <div className="comparison-grid">
       {comparisons.map((comparison) => {
         const values = arms.map((arm) => conditionMetric(conditionRows(rows, arm.id), comparison.key));
+        const maxBarValue = Math.max(1, ...values.map((metric) => metric.value ?? 0));
         return <div className="comparison-row" key={comparison.key}>
           <div className="comparison-title"><strong>{comparison.label}</strong><span>{comparison.note}</span></div>
           {arms.map((arm, index) => <div className="comparison-value" key={arm.id}>
             <div className="comparison-caption"><span>{arm.label}</span><strong>{metricLabel(values[index], comparison.key)}</strong></div>
             {comparison.key !== "sessions" && <div className="bar-track" aria-label={`${arm.label}: ${metricLabel(values[index], comparison.key)}`}>
-              <div className={`bar-fill ${arm.color}`} style={{ width: `${comparisonWidth(values[index])}%` }} />
+              <div className={`bar-fill ${arm.color}`} style={{ width: `${comparisonWidth(values[index], maxBarValue)}%` }} />
             </div>}
           </div>)}
         </div>;
@@ -244,6 +261,44 @@ function OutcomePanels({ rows }: { rows: SessionRow[] }) {
   </section>;
 }
 
+function OpeningOutcomePanel({ rows }: { rows: SessionRow[] }) {
+  const summary = openingSummary(rows);
+  const measured = summary.measuredSessions > 0;
+  return <section className="panel">
+    <div className="section-heading"><div><p className="eyebrow">Shortcut-reported activity</p><h2>App-opening outcomes</h2></div></div>
+    <p className="muted-note">Counters available for {summary.measuredSessions} of {summary.shortcutSessions} Shortcuts sessions in this view.</p>
+    <div className="breakdown-grid">
+      <Breakdown title="Reported app-opening outcomes" rows={[]} empty={measured ? "No selected-app openings were reported in measured sessions." : "Opening counters are unavailable for these sessions."}
+        entries={[
+          { label: "Triggered an intervention", value: summary.interventionOpenings ?? 0, color: "violet" },
+          { label: "Below threshold", value: summary.belowThresholdOpenings ?? 0, color: "teal" },
+          { label: "Suppressed by cooldown or pending prompt", value: summary.suppressedOpenings ?? 0, color: "gold" },
+        ]} />
+    </div>
+    <p className="chart-footnote">These are reports from configured Shortcuts automations, not complete device activity or screen time. Continue may reopen an app and create another reported opening.</p>
+  </section>;
+}
+
+function ParticipantUsagePanel({ rows }: { rows: SessionRow[] }) {
+  const participants = participantOpeningUsage(rows);
+  return <section className="panel records-panel">
+    <div className="section-heading"><div><p className="eyebrow">Participant-level use</p><h2>Reported openings across study days</h2><p className="muted-note">Groups by the selected mode and participant. Date and condition filters are ignored here to show each participant’s full sequence; unavailable counters remain unknown.</p></div></div>
+    {participants.length ? <div className="table-wrap"><table>
+      <thead><tr><th>Participant ID</th><th>Condition</th><th>Sessions / study days</th><th>Measured sessions</th><th>Reported openings</th><th>Intervention openings</th><th>Interventions / opening</th><th>Interventions / hour</th></tr></thead>
+      <tbody>{participants.map((participant) => <tr key={participant.participantCode}>
+        <td>{participant.participantCode}</td>
+        <td>{participant.condition ? CONDITION_LABELS[participant.condition] ?? participant.condition : "Mixed or unknown"}</td>
+        <td>{participant.sessionCount} / {participant.studyDays}</td>
+        <td>{participant.openings.measuredSessions} / {participant.openings.shortcutSessions}</td>
+        <td>{display(participant.openings.reportedOpenings)}</td>
+        <td>{display(participant.openings.interventionOpenings)}</td>
+        <td>{formatPercent(participant.openings.interventionsPerOpening)}</td>
+        <td>{participant.openings.interventionsPerHour == null ? "Unknown" : `${participant.openings.interventionsPerHour.toFixed(2)}/h`}</td>
+      </tr>)}</tbody>
+    </table></div> : <EmptyChart message="No coded participants match these filters." />}
+  </section>;
+}
+
 function FeedbackPanel({ rows }: { rows: SessionRow[] }) {
   const usefulness = mean(rows, "usefulness");
   const annoyance = mean(rows, "annoyance");
@@ -289,6 +344,7 @@ function SessionTable({ rows }: { rows: SessionRow[] }) {
     <thead><tr>
       <th>Participant ID</th><th>Record cohort</th><th>Started (UTC)</th><th>Ended (UTC)</th><th>Duration</th><th>Condition</th><th>Mode</th><th>Status</th><th>End reason</th><th>Returned to task</th>
       <th>Prompts</th><th>Go Back</th><th>Continue</th><th>Intentional share</th><th>Reopen</th><th>Useful</th><th>Annoyance</th>
+      <th>Reported openings</th><th>Intervention openings</th><th>Below threshold</th><th>Suppressed openings</th><th>Interventions / opening</th><th>Interventions / hour</th>
     </tr></thead>
     <tbody>{rows.map((row) => <tr key={row.id}>
       <td>{row.participant_code || "Unknown"}</td>
@@ -303,6 +359,10 @@ function SessionTable({ rows }: { rows: SessionRow[] }) {
       <td>{formatPercent(row.intentional_interruption_rate)}</td>
       <td>{row.reopen_rate == null ? "Unknown" : `${formatPercent(row.reopen_rate)} (${row.reopened}/${row.reopened + row.no_reopen_observed})`}</td>
       <td>{display(row.usefulness)}</td><td>{display(row.annoyance)}</td>
+      <td>{display(row.reported_app_openings)}</td><td>{display(row.intervention_openings)}</td>
+      <td>{display(row.below_threshold_openings)}</td><td>{display(row.suppressed_openings)}</td>
+      <td>{formatPercent(row.interventions_per_opening)}</td>
+      <td>{row.interventions_per_hour == null ? "Unknown" : row.interventions_per_hour.toFixed(2)}</td>
     </tr>)}</tbody>
   </table></div>;
 }
@@ -432,6 +492,7 @@ export function App() {
   const taskReturnMetric = conditionMetric(visibleRows, "taskReturn");
   const overallUsefulness = mean(visibleRows, "usefulness");
   const overallAnnoyance = mean(visibleRows, "annoyance");
+  const openingTotals = openingSummary(visibleRows);
 
   const setFilter = (key: keyof Filters, value: string) => setFilters((previous) => ({ ...previous, [key]: value }));
   const lastUpdated = updatedAt ? `Updated ${formatDate(updatedAt)}` : "Not refreshed yet";
@@ -473,6 +534,10 @@ export function App() {
 
       <section className="metric-grid" aria-label="Study summary metrics">
         <MetricCard title="Sessions started" value={String(visibleRows.length)} detail="Recorded session starts" accent="blue" />
+        <MetricCard title="Total interventions" value={String(sum(visibleRows, "interventions"))} detail="Recorded intervention episodes" accent="blue" />
+        <MetricCard title="Reported app openings" value={display(openingTotals.reportedOpenings)} detail={`${openingTotals.measuredSessions} of ${openingTotals.shortcutSessions} Shortcut sessions measured`} accent="teal" />
+        <MetricCard title="Interventions per opening" value={formatPercent(openingTotals.interventionsPerOpening)} detail={`${display(openingTotals.interventionOpenings)} intervention-causing / ${display(openingTotals.reportedOpenings)} reports`} accent="violet" />
+        <MetricCard title="Interventions per hour" value={openingTotals.interventionsPerHour == null ? "Unknown" : openingTotals.interventionsPerHour.toFixed(2)} detail={`${openingTotals.measuredHours.toFixed(1)} recorded hours in ended measured sessions`} accent="gold" />
         <MetricCard title="Repeat use" value={`${codedParticipants.multiDay} / ${codedParticipants.participants}`} detail="Coded participants on multiple days" accent="teal" />
         <MetricCard title="Early endings" value={formatPercent(ratio(earlyEnded, endedRows.length))} detail={`${earlyEnded} ended before schedule of ${endedRows.length} ended`} accent="rose" />
         <MetricCard title="Intentional intent share" value={formatPercent(ratio(intentional, classifiableIntent))} detail={`${intentional} / ${classifiableIntent} classified reports`} accent="violet" />
@@ -482,7 +547,7 @@ export function App() {
       </section>
 
       <div className="dashboard-grid">
-        <div className="dashboard-main"><DailySessions rows={visibleRows} /><ConditionOrderPanel rows={sequenceRows} /><ComparisonPanel rows={comparisonRows} /><OutcomePanels rows={visibleRows} /><FeedbackPanel rows={visibleRows} /></div>
+        <div className="dashboard-main"><DailySessions rows={visibleRows} /><ParticipantUsagePanel rows={sequenceRows} /><ConditionOrderPanel rows={sequenceRows} /><ComparisonPanel rows={comparisonRows} /><OpeningOutcomePanel rows={visibleRows} /><OutcomePanels rows={visibleRows} /><FeedbackPanel rows={visibleRows} /></div>
         <aside className="side-rail">
           <section className="panel side-panel"><p className="eyebrow">How to read this</p><h2>Keep the denominator in view</h2>
             <ul className="definition-list">
@@ -490,6 +555,7 @@ export function App() {
               <li><strong>Reopen rate</strong><span>Reported reopens divided by completed follow-up observations. Incomplete windows are separate.</span></li>
               <li><strong>Early ending</strong><span>Sessions ended before their scheduled time divided by ended sessions; active sessions are omitted.</span></li>
               <li><strong>Repeat use</strong><span>Requires a pseudonymous participant code and starts on more than one UTC calendar day.</span></li>
+              <li><strong>Opening rates</strong><span>Use only measured Shortcut-session reports; historical sessions without counters remain unknown. They are not complete device usage.</span></li>
             </ul>
           </section>
           <section className="panel side-panel scope-panel"><div className="scope-icon">i</div><h3>Limits of the current data</h3><p>Legacy records were collected before persistent experiment assignment and are excluded by default. “No reopen observed” is not proof of no app use. Results describe reported events, not causal effects.</p><a href="https://focussignal-api-cadra3ajgabpfhgh.canadacentral-01.azurewebsites.net/health" target="_blank" rel="noreferrer">Service health <span aria-hidden="true">↗</span></a></section>

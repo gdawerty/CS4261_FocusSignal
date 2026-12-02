@@ -36,12 +36,20 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         let normalizedParticipantCode = trimmedParticipantCode.flatMap {
             $0.isEmpty ? nil : String($0.prefix(64))
         }
-        let session = FocusSession(id: id, title: trimmed.isEmpty ? "Studying" : trimmed, mode: mode,
+        var session = FocusSession(id: id, title: trimmed.isEmpty ? "Studying" : trimmed, mode: mode,
                                    experimentCondition: effectiveCondition,
                                    participantCode: normalizedParticipantCode,
                                    configuration: effectiveConfiguration, startedAt: date,
                                    scheduledEnd: date.addingTimeInterval(Double(effectiveConfiguration.durationMinutes * 60)),
                                    apps: apps)
+        // Only newly created, consented study sessions have a known zero baseline. Optional nil
+        // counters on older records must stay unknown instead of becoming misleading partial totals.
+        if mode == .shortcuts, normalizedParticipantCode != nil {
+            session.reportedAppOpenings = 0
+            session.interventionOpenings = 0
+            session.belowThresholdOpenings = 0
+            session.suppressedOpenings = 0
+        }
         sessions.append(session)
         // Bound local prototype history to 50 sessions; active session is always the newest.
         if sessions.count > 50 { sessions.removeFirst(sessions.count - 50) }
@@ -102,7 +110,7 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
     public mutating func simulateAttempt(sessionID: UUID, appID: String, at date: Date,
                                          force: Bool = false) -> TriggerRecord? {
         recordAttempt(sessionID: sessionID, appID: appID, mode: .simulated, at: date,
-                      force: force, returnURL: nil)
+                      force: force, returnURL: nil, countReportedOpening: false)
     }
 
     /// Records an app open relayed by a user-configured Shortcuts automation.
@@ -110,7 +118,8 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
     public mutating func recordShortcutAttempt(sessionID: UUID, appID: String,
                                                returnURL: String? = nil, at date: Date) -> TriggerRecord? {
         recordAttempt(sessionID: sessionID, appID: appID, mode: .shortcuts, at: date,
-                      force: false, returnURL: ShortcutReturnURL.canonicalString(returnURL))
+                      force: false, returnURL: ShortcutReturnURL.canonicalString(returnURL),
+                      countReportedOpening: true)
     }
 
     /// Background Shortcut entry point. Inactive, expired, and non-Shortcuts sessions are no-ops.
@@ -124,7 +133,8 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
     }
 
     private mutating func recordAttempt(sessionID: UUID, appID: String, mode: TriggerMode,
-                                        at date: Date, force: Bool, returnURL: String?) -> TriggerRecord? {
+                                        at date: Date, force: Bool, returnURL: String?,
+                                        countReportedOpening: Bool) -> TriggerRecord? {
         expire(at: date)
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }),
               sessions[index].mode == mode, sessions[index].isActive(at: date),
@@ -132,6 +142,13 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         var session = sessions[index]
         // Ignore out-of-order clocks/events rather than turning future timestamps into attempts.
         if let last = session.lastAttemptAt, date < last { return nil }
+
+        let measuresReportedOpenings = countReportedOpening && session.reportedAppOpenings != nil
+        func increment(_ value: inout Int?) {
+            guard let current = value else { return }
+            value = current + 1
+        }
+        if measuresReportedOpenings { increment(&session.reportedAppOpenings) }
 
         // Record outcome evidence before cooldown, Continue exemptions, or a pending intervention
         // suppress normal triggering. This is one binary outcome per Go Back, not an open counter.
@@ -148,7 +165,8 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         // Continue exemptions and pending interventions must not trigger another prompt, but
         // selected-app events still count as follow-up observations for an earlier Go Back.
         guard !session.allowedAppIDs.contains(appID), session.pendingTriggerID == nil else {
-            if didRecordReopen { sessions[index] = session }
+            if measuresReportedOpenings { increment(&session.suppressedOpenings) }
+            if didRecordReopen || measuresReportedOpenings { sessions[index] = session }
             return nil
         }
         session.lastAttemptAt = date
@@ -156,11 +174,13 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         if let lastDecision = session.decisions.last,
            date.timeIntervalSince(lastDecision.timestamp) < session.configuration.cooldownSeconds, !force {
             session.attemptTimes = []
+            if measuresReportedOpenings { increment(&session.suppressedOpenings) }
             sessions[index] = session
             return nil
         }
         session.attemptTimes.append(date)
         guard force || session.attemptTimes.count >= session.configuration.attemptThreshold else {
+            if measuresReportedOpenings { increment(&session.belowThresholdOpenings) }
             sessions[index] = session
             return nil
         }
@@ -170,6 +190,7 @@ public struct SessionDatabase: Codable, Equatable, Sendable {
         session.triggers.append(trigger)
         session.pendingTriggerID = trigger.id
         session.attemptTimes = []
+        if measuresReportedOpenings { increment(&session.interventionOpenings) }
         sessions[index] = session
         return trigger
     }

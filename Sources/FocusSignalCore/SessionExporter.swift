@@ -5,7 +5,9 @@ public enum SessionCSVExporter {
     private static let columns = [
         "row_type", "participant_code", "session_id", "session_mode", "condition",
         "session_start", "session_end", "session_duration_seconds", "session_ended_early",
-        "intervention_count", "trigger_index", "trigger_id", "trigger_time", "attempt_count",
+        "intervention_count", "reported_app_openings", "intervention_openings",
+        "below_threshold_openings", "suppressed_openings", "interventions_per_opening",
+        "interventions_per_hour", "trigger_index", "trigger_id", "trigger_time", "attempt_count",
         "reported_intent", "decision", "continue_reason", "go_back_rate", "continue_rate",
         "intentional_intervention_count", "distracting_intervention_count", "false_positive_rate",
         "reopen_within_3m", "reopened_at", "reopen_rate", "usefulness", "annoyance",
@@ -74,6 +76,12 @@ public enum SessionCSVExporter {
         let sessionMode = session.mode.rawValue
         let start = formatter.string(from: session.startedAt)
         let interventionCountValue = String(interventionCount)
+        let reportedAppOpenings = metrics.reportedAppOpenings.map(String.init) ?? ""
+        let interventionOpenings = metrics.interventionOpenings.map(String.init) ?? ""
+        let belowThresholdOpenings = metrics.belowThresholdOpenings.map(String.init) ?? ""
+        let suppressedOpenings = metrics.suppressedOpenings.map(String.init) ?? ""
+        let interventionsPerOpening = metrics.interventionsPerReportedOpening.map { String($0) } ?? ""
+        let interventionsPerHour = metrics.interventionsPerHour.map { String($0) } ?? ""
         let triggerIndexValue = triggerIndex.map { String($0) } ?? ""
         let triggerID = trigger.map { $0.id.uuidString } ?? ""
         let triggerTime = trigger.map { formatter.string(from: $0.timestamp) } ?? ""
@@ -104,6 +112,12 @@ public enum SessionCSVExporter {
             duration,
             endedEarly,
             interventionCountValue,
+            reportedAppOpenings,
+            interventionOpenings,
+            belowThresholdOpenings,
+            suppressedOpenings,
+            interventionsPerOpening,
+            interventionsPerHour,
             triggerIndexValue,
             triggerID,
             triggerTime,

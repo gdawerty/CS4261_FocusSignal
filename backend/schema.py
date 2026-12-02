@@ -38,6 +38,11 @@ class Session(Strict):
     endedAt: datetime | None = None
     status: Literal['active','completed','cancelled','interrupted']
     endReason: Literal['completedGoal','neededBreak','lostFocus','technicalIssue','other'] | None = None
+    # Optional so sessions created before opening instrumentation remain explicitly unknown.
+    reportedAppOpenings: int | None = Field(default=None, ge=0)
+    interventionOpenings: int | None = Field(default=None, ge=0)
+    belowThresholdOpenings: int | None = Field(default=None, ge=0)
+    suppressedOpenings: int | None = Field(default=None, ge=0)
     triggers: list[Trigger] = Field(max_length=5000)
     decisions: list[Decision] = Field(max_length=5000)
     ratings: Ratings | None = None
@@ -57,6 +62,16 @@ class Session(Strict):
             raise ValueError('Post-session feedback requires an ended session')
         if self.endReason is not None and (self.status == 'active' or self.endedAt is None or self.endedAt >= self.scheduledEnd):
             raise ValueError('Early-ending reason requires an early-ended session')
+        opening_counts = (self.reportedAppOpenings, self.interventionOpenings,
+                          self.belowThresholdOpenings, self.suppressedOpenings)
+        if any(value is not None for value in opening_counts):
+            if self.mode != 'shortcuts' or any(value is None for value in opening_counts):
+                raise ValueError('Opening counts are available only as a complete Shortcuts-session measurement')
+            if sum(opening_counts[1:]) != self.reportedAppOpenings:
+                raise ValueError('Every reported app opening must have exactly one outcome')
+            reported_interventions = sum(trigger.kind == 'repeatedAttempts' for trigger in self.triggers)
+            if self.interventionOpenings != reported_interventions:
+                raise ValueError('Intervention-opening count must match recorded Shortcut interventions')
         triggers = {t.id: t for t in self.triggers}
         if len(triggers) != len(self.triggers) or len({d.id for d in self.decisions}) != len(self.decisions):
             raise ValueError('Duplicate event IDs')
@@ -97,6 +112,8 @@ def metrics(data, observed_at):
     reopened = sum(d.reopenedAt is not None for d in tracked)
     no_reopen = sum(d.reopenedAt is None and d.reopenObservationEndsAt <= through for d in tracked)
     classified = intents['intentional'] + intents['distracting']
+    measured_openings = s.reportedAppOpenings is not None
+    completed_duration = (s.endedAt-s.startedAt).total_seconds() if s.endedAt else None
     return dict(interventions=len(s.triggers), go_back=len(back), continued=len(s.decisions)-len(back),
         ended_early=bool(s.endedAt and s.endedAt < s.scheduledEnd),
         end_reason=s.endReason,
@@ -107,5 +124,13 @@ def metrics(data, observed_at):
         reopened=reopened, no_reopen_observed=no_reopen, incomplete_followup=len(tracked)-reopened-no_reopen,
         reopen_rate=reopened/(reopened+no_reopen) if reopened+no_reopen else None,
         usefulness=s.ratings.usefulness if s.ratings else None, annoyance=s.ratings.annoyance if s.ratings else None,
-        duration_seconds=(s.endedAt-s.startedAt).total_seconds() if s.endedAt else None,
+        duration_seconds=completed_duration,
+        reported_app_openings=s.reportedAppOpenings,
+        intervention_openings=s.interventionOpenings,
+        below_threshold_openings=s.belowThresholdOpenings,
+        suppressed_openings=s.suppressedOpenings,
+        interventions_per_opening=(s.interventionOpenings/s.reportedAppOpenings
+                                   if measured_openings and s.reportedAppOpenings else None),
+        interventions_per_hour=(s.interventionOpenings/(completed_duration/3600)
+                                if measured_openings and completed_duration and completed_duration > 0 else None),
         **{'continue_'+reason: sum(d.decision == 'continue' and d.continueReason == reason for d in s.decisions) for reason in ['takingBreak','needSomething','browsing']})

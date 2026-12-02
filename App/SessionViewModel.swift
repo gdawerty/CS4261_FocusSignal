@@ -11,16 +11,20 @@ final class SessionViewModel: ObservableObject {
     @Published var demoFeedback = ""
     @Published var isAuthorizing = false
     @Published var studyConsent = false
+    @Published private(set) var appProfiles = ShortcutAppProfileCatalog.compatibilityDefaults
+    @Published private(set) var automationSetup = ShortcutAutomationSetupCatalog()
     private var runtime: ScreenTimeRuntime?
+    private var appProfileStore: ShortcutAppProfileStore?
+    private var automationSetupStore: ShortcutAutomationSetupStore?
     private var refreshCount = 0
 
-    static let demoApps = [(id: "video", name: "Video app"), (id: "feed", name: "Social feed"), (id: "forum", name: "Forum app")]
     var active: FocusSession? { database.activeSession }
     var canMonitor: Bool { runtime?.canMonitor == true }
     var isShortcutDemoBuild: Bool { ScreenTimeRuntime.isShortcutDemoBuild }
     var isReady: Bool { runtime != nil }
     var allowsDeveloperConditionOverride: Bool { isUITesting }
     var results: FocusSession? { database.sessions.first { $0.id == presentedResultsID } }
+    var selectedAppAliases: Set<String> { Set(appProfiles.selectedProfiles.map(\.alias)) }
     private var isUITesting: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--ui-testing")
@@ -38,15 +42,102 @@ final class SessionViewModel: ObservableObject {
         do {
             let runtime = try ScreenTimeRuntime()
             self.runtime = runtime
+            let profileStore = try ShortcutAppProfileStore(directory: runtime.store.directory)
+            self.appProfileStore = profileStore
+            let setupStore = try ShortcutAutomationSetupStore(directory: runtime.store.directory)
+            self.automationSetupStore = setupStore
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-reset") && ProcessInfo.processInfo.arguments.contains("--ui-testing") {
                 try runtime.deleteAll()
+                try profileStore.reset()
+                try setupStore.reset()
             }
             #endif
+            do { appProfiles = try profileStore.read() }
+            catch { errorMessage = error.localizedDescription }
+            do { automationSetup = try setupStore.read() }
+            catch { errorMessage = error.localizedDescription }
             try runtime.reconcile()
             database = try runtime.store.read()
         } catch { errorMessage = error.localizedDescription }
         fetchFromCloud()
+    }
+
+    func updateAppProfiles(_ change: (inout ShortcutAppProfileCatalog) throws -> Void) throws {
+        guard let appProfileStore else { throw FocusError.corruptStore }
+        appProfiles = try appProfileStore.update(change)
+    }
+
+    func addAppPreset(_ preset: ShortcutAppPreset) throws {
+        try updateAppProfiles { try $0.addPreset(preset) }
+    }
+
+    @discardableResult
+    func addCustomApp(displayName: String, returnURL: String?) throws -> String {
+        var createdAlias: String?
+        try updateAppProfiles { createdAlias = try $0.addCustom(displayName: displayName, returnURL: returnURL) }
+        guard let createdAlias else { throw ShortcutAppProfileError.corruptStore }
+        return createdAlias
+    }
+
+    func editAppProfile(alias: String, displayName: String, isEnabled: Bool, returnURL: String?) throws {
+        try updateAppProfiles {
+            try $0.update(alias: alias, displayName: displayName, isEnabled: isEnabled, returnURL: returnURL)
+        }
+    }
+
+    func setAppEnabled(_ enabled: Bool, alias: String) throws {
+        try updateAppProfiles { try $0.setEnabled(enabled, for: alias) }
+    }
+
+    func setAppSelected(_ selected: Bool, alias: String) throws {
+        try updateAppProfiles { try $0.setSelected(selected, for: alias) }
+    }
+
+    func deleteAppProfile(alias: String) throws {
+        try updateAppProfiles { $0.delete(alias: alias) }
+        if let automationSetupStore {
+            automationSetup = try automationSetupStore.update { $0.removeProfile(alias: alias) }
+        }
+    }
+
+    func automationVerificationStatus(alias: String) -> ShortcutAutomationVerificationStatus {
+        let enabled = appProfiles.profile(forAlias: alias)?.isEnabled == true
+        return automationSetup.status(for: alias, enabled: enabled)
+    }
+
+    func automationMethod(alias: String) -> ShortcutAutomationMethod {
+        automationSetup.record(for: alias)?.preferredMethod
+            ?? ShortcutAutomationMethod.recommended(dynamicForegroundAvailable: Self.supportsDynamicForeground)
+    }
+
+    func setAutomationMethod(_ method: ShortcutAutomationMethod, alias: String) {
+        guard let automationSetupStore else { return }
+        do {
+            automationSetup = try automationSetupStore.update { $0.setPreferredMethod(method, for: alias) }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func beginAutomationVerification(alias: String, method: ShortcutAutomationMethod) {
+        guard appProfiles.profile(forAlias: alias)?.isEnabled == true,
+              let automationSetupStore else { return }
+        do {
+            automationSetup = try automationSetupStore.update {
+                $0.beginVerification(for: alias, method: method)
+            }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func cancelAutomationVerification() {
+        guard let automationSetupStore else { return }
+        do {
+            automationSetup = try automationSetupStore.update { $0.cancelPendingVerifications() }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private static var supportsDynamicForeground: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
     }
 
     func refresh(force: Bool = false) {
@@ -57,6 +148,10 @@ final class SessionViewModel: ObservableObject {
             if force || refreshCount % 5 == 0 { try runtime.reconcile() }
             let updated = try runtime.store.read()
             if updated != database { database = updated }
+            if let automationSetupStore {
+                let updatedSetup = try automationSetupStore.read()
+                if updatedSetup != automationSetup { automationSetup = updatedSetup }
+            }
             if let previousID, active == nil { presentedResultsID = previousID }
             captureStudyDataIfAllowed()
         }
@@ -98,6 +193,9 @@ final class SessionViewModel: ObservableObject {
         let succeeded = perform {
             if uploadToStudy {
                 try cloud.enroll(id: newID, consentAt: consentAt)
+            }
+            if let automationSetupStore {
+                automationSetup = try automationSetupStore.update { $0.cancelPendingVerifications() }
             }
             try runtime.start(title: title, mode: mode, configuration: configuration,
                               experimentCondition: assignedCondition, participantCode: uploadToStudy ? profile?.participantCode : nil,
@@ -151,7 +249,8 @@ final class SessionViewModel: ObservableObject {
             return handleShortcutIntervention(url)
         }
         guard let appID = ShortcutAttemptURL.appID(from: url),
-              let runtime, let session = active, session.mode == .shortcuts else { return false }
+              let runtime, let session = active, session.mode == .shortcuts,
+              session.participantCode == nil else { return false }
         return perform {
             let trigger = try runtime.mutate(at: date) {
                 $0.recordShortcutAttempt(sessionID: session.id, appID: appID, at: date)
@@ -233,9 +332,10 @@ final class SessionViewModel: ObservableObject {
         }
     }
 
+    @discardableResult
     func rate(sessionID: UUID, usefulness: Int, annoyance: Int,
-              endReason: SessionEndReason?, returnedToTask: TaskReturnReport?) {
-        guard let runtime else { return }
+              endReason: SessionEndReason?, returnedToTask: TaskReturnReport?) -> Bool {
+        guard let runtime else { return false }
         let saved = perform {
             try runtime.mutate {
                 try $0.rate(sessionID: sessionID, usefulness: usefulness, annoyance: annoyance,
@@ -243,11 +343,13 @@ final class SessionViewModel: ObservableObject {
             }
             database = try runtime.store.read()
         }
-        guard saved, !isUITesting else { return }
+        guard saved else { return false }
+        guard !isUITesting else { return true }
 
         // Rating changes happen after the session's initial upload. Force the latest
         // revision through Azure now instead of waiting for the normal retry interval.
         Task { await SupabaseManager.shared.retry() }
+        return true
     }
 
     func syncAllToCloud() {

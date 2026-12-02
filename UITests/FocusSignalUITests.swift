@@ -59,26 +59,43 @@ final class FocusSignalUITests: XCTestCase {
         app.buttons["simulate.forum"].tap()
         XCTAssertTrue(app.staticTexts["frictionTitle"].waitForExistence(timeout: 5))
         app.buttons["friction.goBack"].tap()
+        XCTAssertTrue(
+            app.staticTexts["frictionTitle"].waitForNonExistence(timeout: 10),
+            "Go Back should dismiss the intervention before navigating the underlying session"
+        )
         XCTAssertTrue(app.buttons["simulate.video"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let backToSession = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(backToSession.waitForExistence(timeout: 5))
+        XCTAssertTrue(backToSession.isHittable)
+        backToSession.tap()
         let end = app.buttons["endSession"]
         for _ in 0..<4 where !end.isHittable { app.swipeUp() }
         end.tap()
         XCTAssertTrue(app.navigationBars["Session results"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("100%"))
-        let save = app.buttons["saveRatings"]
-        for _ in 0..<3 where !save.isHittable { app.swipeUp() }
-        save.tap()
-        XCTAssertEqual(save.label, "Update Feedback")
+        let taskReturnPicker = app.descendants(matching: .any)["taskReturnPicker"]
+        for _ in 0..<4 where !taskReturnPicker.isHittable { app.swipeUp() }
+        XCTAssertTrue(taskReturnPicker.waitForExistence(timeout: 5))
+        taskReturnPicker.tap()
+        let yesOption = app.buttons["Yes"]
+        XCTAssertTrue(yesOption.waitForExistence(timeout: 5))
+        yesOption.tap()
+        let autosaveStatus = app.staticTexts["feedback.autosaveStatus"]
+        XCTAssertTrue(autosaveStatus.waitForExistence(timeout: 5))
+        XCTAssertTrue(autosaveStatus.label.contains("saved"))
+        XCTAssertFalse(app.buttons["saveRatings"].exists, "Feedback should not require a manual save button")
         app.terminate()
         app.launchArguments = ["--ui-testing"]
         app.launch()
-        XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Studying").firstMatch.waitForExistence(timeout: 5))
-        app.buttons.containing(.staticText, identifier: "Studying").firstMatch.tap()
+        let recentSession = app.buttons.containing(.staticText, identifier: "Studying").firstMatch
+        for _ in 0..<5 where !recentSession.exists { app.swipeUp() }
+        XCTAssertTrue(recentSession.waitForExistence(timeout: 5))
+        recentSession.tap()
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("100%"))
-        let updatedSave = app.buttons["saveRatings"]
-        for _ in 0..<8 where !updatedSave.isHittable { app.swipeUp() }
-        XCTAssertEqual(updatedSave.label, "Update Feedback")
+        let restoredTaskReturn = app.descendants(matching: .any)["taskReturnPicker"]
+        for _ in 0..<8 where !restoredTaskReturn.isHittable { app.swipeUp() }
+        XCTAssertTrue(restoredTaskReturn.waitForExistence(timeout: 5))
+        XCTAssertTrue(restoredTaskReturn.label.contains("Yes"), "Auto-saved feedback should persist after relaunch")
     }
 
     func testContinueExemptionSurvivesRelaunchAndOtherAppCanTrigger() {
@@ -131,12 +148,15 @@ final class FocusSignalUITests: XCTestCase {
         for _ in 0..<8 where !done.isHittable { app.swipeUp() }
         XCTAssertTrue(done.isHittable)
         done.tap()
+        XCTAssertTrue(app.buttons["setupSession"].waitForExistence(timeout: 5), "Done should return to the home screen")
 
         let allSessions = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "View All Past Sessions")
         ).firstMatch
-        for _ in 0..<4 where !allSessions.isHittable { app.swipeUp() }
+        for _ in 0..<10 where !allSessions.exists { app.swipeUp() }
+        for _ in 0..<3 where !allSessions.isHittable { app.swipeUp() }
         XCTAssertTrue(allSessions.waitForExistence(timeout: 5))
+        XCTAssertTrue(allSessions.isHittable)
         allSessions.tap()
         XCTAssertTrue(app.navigationBars["All Past Sessions"].waitForExistence(timeout: 5))
 
@@ -147,6 +167,78 @@ final class FocusSignalUITests: XCTestCase {
         let resultsDone = app.buttons["resultsDone"]
         for _ in 0..<8 where !resultsDone.isHittable { app.swipeUp() }
         XCTAssertTrue(resultsDone.isHittable)
+    }
+
+    func testManagedPresetPersistsAndItsSelectedAliasProducesTestEvents() {
+        let manage = app.buttons["manageDistractingApps"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        manage.tap()
+
+        let addMenu = app.buttons["addAppProfile"]
+        XCTAssertTrue(addMenu.waitForExistence(timeout: 5))
+        addMenu.tap()
+        let instagramPreset = app.buttons["Instagram"]
+        XCTAssertTrue(instagramPreset.waitForExistence(timeout: 5))
+        instagramPreset.tap()
+        XCTAssertTrue(app.buttons["appProfile.edit.instagram"].waitForExistence(timeout: 5))
+
+        // Profiles are stored separately from sessions and survive normal relaunches.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        app.buttons["manageDistractingApps"].tap()
+        XCTAssertTrue(app.buttons["appProfile.edit.instagram"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.buttons["setupSession"].tap()
+        let instagramSelection = app.switches["setupApp.instagram"]
+        for _ in 0..<5 where !instagramSelection.isHittable { app.swipeUp() }
+        XCTAssertTrue(instagramSelection.waitForExistence(timeout: 5))
+        XCTAssertEqual(instagramSelection.value as? String, "1", "New profiles are selected by default")
+        let start = app.buttons["startFocusSession"]
+        for _ in 0..<5 where !start.isHittable { app.swipeUp() }
+        start.tap()
+        XCTAssertTrue(app.staticTexts["activeSession"].waitForExistence(timeout: 5))
+
+        openTestingPanel()
+        let instagramEvent = app.buttons["simulate.instagram"]
+        XCTAssertTrue(instagramEvent.waitForExistence(timeout: 5))
+        instagramEvent.tap()
+        XCTAssertTrue(app.staticTexts["attemptCount"].label.contains("1"))
+    }
+
+    func testAutomationGuideVerificationRequestPersistsAndCanBeCancelled() {
+        let manage = app.buttons["manageDistractingApps"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        manage.tap()
+
+        let setup = app.buttons["automationSetup.feed"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5))
+        setup.tap()
+        XCTAssertTrue(app.staticTexts["Before you start"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Create one automation for Social feed")).firstMatch.exists)
+
+        let verify = app.buttons["automation.verify.feed"]
+        for _ in 0..<6 where !verify.isHittable { app.swipeUp() }
+        XCTAssertTrue(verify.waitForExistence(timeout: 5))
+        XCTAssertTrue(verify.isHittable)
+        verify.tap()
+        XCTAssertTrue(app.staticTexts["Waiting for app open"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        app.buttons["manageDistractingApps"].tap()
+        app.buttons["automationSetup.feed"].tap()
+        let waitingStatus = app.staticTexts["Waiting for app open"]
+        let cancel = app.buttons["automation.cancelVerification"]
+        for _ in 0..<8 where !cancel.isHittable { app.swipeUp() }
+        XCTAssertTrue(waitingStatus.waitForExistence(timeout: 5),
+                      "The outstanding verification request is local and survives relaunch")
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(app.staticTexts["Not verified"].waitForExistence(timeout: 5))
     }
 
     func testShortcutURLEventsOpenFrictionAtConfiguredThreshold() {

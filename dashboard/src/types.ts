@@ -26,6 +26,12 @@ export type SessionRow = {
   usefulness: number | null;
   annoyance: number | null;
   duration_seconds: number | null;
+  reported_app_openings: number | null;
+  intervention_openings: number | null;
+  below_threshold_openings: number | null;
+  suppressed_openings: number | null;
+  interventions_per_opening: number | null;
+  interventions_per_hour: number | null;
   continue_takingBreak: number;
   continue_needSomething: number;
   continue_browsing: number;
