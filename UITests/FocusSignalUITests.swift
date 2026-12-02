@@ -232,11 +232,11 @@ final class FocusSignalUITests: XCTestCase {
         app.buttons["manageDistractingApps"].tap()
         app.buttons["automationSetup.feed"].tap()
         let waitingStatus = app.staticTexts["Waiting for app open"]
-        for _ in 0..<8 where !waitingStatus.isHittable { app.swipeUp() }
+        let cancel = app.buttons["automation.cancelVerification"]
+        for _ in 0..<8 where !cancel.isHittable { app.swipeUp() }
         XCTAssertTrue(waitingStatus.waitForExistence(timeout: 5),
                       "The outstanding verification request is local and survives relaunch")
-        let cancel = app.buttons["automation.cancelVerification"]
-        for _ in 0..<6 where !cancel.isHittable { app.swipeUp() }
+        XCTAssertTrue(cancel.isHittable)
         cancel.tap()
         XCTAssertTrue(app.staticTexts["Not verified"].waitForExistence(timeout: 5))
     }
