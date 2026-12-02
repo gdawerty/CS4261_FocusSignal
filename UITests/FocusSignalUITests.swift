@@ -73,10 +73,17 @@ final class FocusSignalUITests: XCTestCase {
         end.tap()
         XCTAssertTrue(app.navigationBars["Session results"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("100%"))
-        let save = app.buttons["saveRatings"]
-        for _ in 0..<3 where !save.isHittable { app.swipeUp() }
-        save.tap()
-        XCTAssertEqual(save.label, "Update Feedback")
+        let taskReturnPicker = app.descendants(matching: .any)["taskReturnPicker"]
+        for _ in 0..<4 where !taskReturnPicker.isHittable { app.swipeUp() }
+        XCTAssertTrue(taskReturnPicker.waitForExistence(timeout: 5))
+        taskReturnPicker.tap()
+        let yesOption = app.buttons["Yes"]
+        XCTAssertTrue(yesOption.waitForExistence(timeout: 5))
+        yesOption.tap()
+        let autosaveStatus = app.staticTexts["feedback.autosaveStatus"]
+        XCTAssertTrue(autosaveStatus.waitForExistence(timeout: 5))
+        XCTAssertTrue(autosaveStatus.label.contains("saved"))
+        XCTAssertFalse(app.buttons["saveRatings"].exists, "Feedback should not require a manual save button")
         app.terminate()
         app.launchArguments = ["--ui-testing"]
         app.launch()
@@ -85,9 +92,10 @@ final class FocusSignalUITests: XCTestCase {
         XCTAssertTrue(recentSession.waitForExistence(timeout: 5))
         recentSession.tap()
         XCTAssertTrue(app.descendants(matching: .any)["results.goBack"].label.contains("100%"))
-        let updatedSave = app.buttons["saveRatings"]
-        for _ in 0..<8 where !updatedSave.isHittable { app.swipeUp() }
-        XCTAssertEqual(updatedSave.label, "Update Feedback")
+        let restoredTaskReturn = app.descendants(matching: .any)["taskReturnPicker"]
+        for _ in 0..<8 where !restoredTaskReturn.isHittable { app.swipeUp() }
+        XCTAssertTrue(restoredTaskReturn.waitForExistence(timeout: 5))
+        XCTAssertTrue(restoredTaskReturn.label.contains("Yes"), "Auto-saved feedback should persist after relaunch")
     }
 
     func testContinueExemptionSurvivesRelaunchAndOtherAppCanTrigger() {

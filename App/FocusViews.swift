@@ -292,7 +292,14 @@ private struct AppProfileEditorView: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                     .accessibilityIdentifier("appProfile.returnURL")
-                Text("This is only used after Continue. If left blank, FocusSignal uses the Return URL already set in that app’s automation. App-specific URL schemes may be undocumented and can vary by app version.")
+                if let suggestedURL = profile?.preset?.suggestedReturnURL,
+                   returnURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("Use suggested return URL") { returnURL = suggestedURL }
+                        .accessibilityIdentifier("appProfile.useSuggestedReturnURL")
+                    Text("Suggested: \(suggestedURL)")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Text("This is only used after Continue. Preset links are editable suggestions; third-party app routing can vary. If left blank, FocusSignal uses the Return URL already set in that app’s automation, if any.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if profile != nil {
@@ -754,12 +761,17 @@ private struct FrictionView: View {
 
 private struct SessionResultsView: View {
     @ObservedObject var model: SessionViewModel
+    @ObservedObject private var cloud = SupabaseManager.shared
     @Environment(\.dismiss) private var dismiss
     let sessionID: UUID
     @State private var usefulness = 3
     @State private var annoyance = 3
     @State private var endReason = ""
     @State private var returnedToTask = ""
+    @State private var hasLoadedFeedback = false
+    @State private var lastSavedFeedback: SessionFeedbackDraft?
+    @State private var feedbackSaveTask: Task<Void, Never>?
+    @State private var feedbackSaveMessage: String?
     func percentage(_ fraction: Double?) -> String { fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—" }
 
     var body: some View {
@@ -859,7 +871,9 @@ private struct SessionResultsView: View {
             }
             Section("Post-session feedback") {
                 Picker("Usefulness", selection: $usefulness) { ForEach(1...5, id: \.self) { Text("\($0)").tag($0) } }
+                    .accessibilityIdentifier("feedback.usefulness")
                 Picker("Annoyance", selection: $annoyance) { ForEach(1...5, id: \.self) { Text("\($0)").tag($0) } }
+                    .accessibilityIdentifier("feedback.annoyance")
                 Picker("Did you return to your intended task?", selection: $returnedToTask) {
                     Text("Prefer not to answer").tag("")
                     ForEach(TaskReturnReport.allCases, id: \.self) { answer in
@@ -874,15 +888,11 @@ private struct SessionResultsView: View {
                         }
                     }.accessibilityIdentifier("endReasonPicker")
                 }
-                Text("Task return and early-ending reasons are optional self-reports.")
+                Text("Feedback saves automatically on this device. Consented study sessions sync changes to the dashboard when online. Task return and early-ending reasons are optional self-reports.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button(session.ratings == nil ? "Save Feedback" : "Update Feedback") {
-                    model.rate(sessionID: session.id, usefulness: usefulness, annoyance: annoyance,
-                               endReason: SessionEndReason(rawValue: endReason),
-                               returnedToTask: TaskReturnReport(rawValue: returnedToTask))
-                }
-                    .accessibilityIdentifier("saveRatings")
-                if session.ratings != nil { Text("Feedback saved on this device.").accessibilityIdentifier("ratingsSaved") }
+                Text(feedbackSaveMessage ?? feedbackStatus(for: session))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("feedback.autosaveStatus")
             }
             Button("Done") {
                 if model.presentedResultsID == session.id {
@@ -899,8 +909,67 @@ private struct SessionResultsView: View {
             annoyance = session.ratings?.annoyance ?? 3
             endReason = session.endReason?.rawValue ?? ""
             returnedToTask = session.ratings?.returnedToTask?.rawValue ?? ""
+            lastSavedFeedback = session.ratings == nil ? nil : currentFeedback
+            hasLoadedFeedback = true
+        }
+        .onChange(of: usefulness) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onChange(of: annoyance) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onChange(of: endReason) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onChange(of: returnedToTask) { _, _ in scheduleFeedbackAutosave(sessionID: session.id) }
+        .onDisappear {
+            feedbackSaveTask?.cancel()
+            saveFeedbackIfChanged(sessionID: session.id, draft: currentFeedback)
         }
     }
+
+    private var currentFeedback: SessionFeedbackDraft {
+        SessionFeedbackDraft(usefulness: usefulness, annoyance: annoyance,
+                             endReason: endReason, returnedToTask: returnedToTask)
+    }
+
+    private func feedbackStatus(for session: FocusSession) -> String {
+        if let uploadStatus = cloud.statuses[session.id] {
+            return "Feedback saved · study upload: \(uploadStatus)"
+        }
+        return session.ratings == nil
+            ? "Change a response to save feedback automatically."
+            : "Feedback saved on this device."
+    }
+
+    private func scheduleFeedbackAutosave(sessionID: UUID) {
+        guard hasLoadedFeedback else { return }
+        let draft = currentFeedback
+        guard draft != lastSavedFeedback else { return }
+        feedbackSaveTask?.cancel()
+        feedbackSaveMessage = "Saving feedback…"
+        feedbackSaveTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 350_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            saveFeedbackIfChanged(sessionID: sessionID, draft: draft)
+        }
+    }
+
+    private func saveFeedbackIfChanged(sessionID: UUID, draft: SessionFeedbackDraft) {
+        guard hasLoadedFeedback, draft != lastSavedFeedback else { return }
+        let saved = model.rate(sessionID: sessionID, usefulness: draft.usefulness,
+                               annoyance: draft.annoyance,
+                               endReason: SessionEndReason(rawValue: draft.endReason),
+                               returnedToTask: TaskReturnReport(rawValue: draft.returnedToTask))
+        if saved {
+            lastSavedFeedback = draft
+            feedbackSaveMessage = nil
+        } else {
+            feedbackSaveMessage = "Feedback could not be saved. Please try changing a response again."
+        }
+    }
+}
+
+private struct SessionFeedbackDraft: Equatable, Sendable {
+    let usefulness: Int
+    let annoyance: Int
+    let endReason: String
+    let returnedToTask: String
 }
 
 private struct EventLogView: View {

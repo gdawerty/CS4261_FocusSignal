@@ -35,6 +35,19 @@ final class ShortcutAppProfileTests: XCTestCase {
         }
     }
 
+    func testBuiltInPresetsHaveSuggestedReturnURLs() throws {
+        var catalog = ShortcutAppProfileCatalog.compatibilityDefaults
+        for preset in ShortcutAppPreset.allCases {
+            try catalog.addPreset(preset)
+            XCTAssertEqual(catalog.profile(forAlias: preset.alias)?.returnURL, preset.suggestedReturnURL)
+        }
+        XCTAssertEqual(catalog.profile(forAlias: "youtube")?.returnURL, "https://www.youtube.com/")
+        XCTAssertEqual(catalog.profile(forAlias: "instagram")?.returnURL, "instagram://app")
+        XCTAssertEqual(catalog.profile(forAlias: "tiktok")?.returnURL, "https://www.tiktok.com/")
+        XCTAssertEqual(catalog.profile(forAlias: "reddit")?.returnURL, "https://www.reddit.com/")
+        XCTAssertEqual(catalog.profile(forAlias: "snapchat")?.returnURL, "https://www.snapchat.com/")
+    }
+
     func testRenameEditAndDisableNeverChangeAliasOrSelectionPreference() throws {
         var catalog = ShortcutAppProfileCatalog.compatibilityDefaults
         try catalog.addPreset(.tiktok)
@@ -76,11 +89,11 @@ final class ShortcutAppProfileTests: XCTestCase {
         var catalog = ShortcutAppProfileCatalog.compatibilityDefaults
         try catalog.addPreset(.instagram)
         XCTAssertEqual(catalog.effectiveReturnURL(for: "instagram", automationValue: "instagram://legacy"),
-                       "instagram://legacy")
-        try catalog.update(alias: "instagram", displayName: "Insta", isEnabled: true,
-                           returnURL: "instagram://app")
-        XCTAssertEqual(catalog.effectiveReturnURL(for: "instagram", automationValue: "instagram://legacy"),
                        "instagram://app")
+        try catalog.update(alias: "instagram", displayName: "Insta", isEnabled: true,
+                           returnURL: "instagram://custom")
+        XCTAssertEqual(catalog.effectiveReturnURL(for: "instagram", automationValue: "instagram://legacy"),
+                       "instagram://custom")
         XCTAssertEqual(catalog.effectiveReturnURL(for: "unknown", automationValue: "instagram://legacy"),
                        "instagram://legacy")
     }

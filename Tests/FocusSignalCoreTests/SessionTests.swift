@@ -424,6 +424,10 @@ final class SessionTests: XCTestCase {
         XCTAssertThrowsError(try state.rate(sessionID: id, usefulness: 0, annoyance: 1))
         try state.rate(sessionID: id, usefulness: 5, annoyance: 1)
         XCTAssertEqual(state.sessions[0].ratings?.usefulness, 5)
+        try state.rate(sessionID: id, usefulness: 2, annoyance: 4, returnedToTask: .partly)
+        XCTAssertEqual(state.sessions[0].ratings?.usefulness, 2)
+        XCTAssertEqual(state.sessions[0].ratings?.annoyance, 4)
+        XCTAssertEqual(state.sessions[0].ratings?.returnedToTask, .partly)
     }
 
     func testEndReasonCannotBeAddedToOnScheduleSession() throws {

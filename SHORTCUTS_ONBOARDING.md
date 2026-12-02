@@ -9,7 +9,7 @@ FocusSignal cannot automatically identify installed apps, create iOS Personal Au
 3. Enable the profile. Keep its stable alias as-is; changing the display name does not change the identifier.
 4. Open that profile's **Automation setup** guide. FocusSignal remembers the selected setup method and local verification status for that profile.
 
-Profiles are local configuration only. Presets do not correspond to an app installation and do not create automation rules. Return URLs are optional and should be tested on the target iPhone. FocusSignal does not prefill unverified third-party URL schemes; Instagram's often-used `instagram://app` is undocumented and best-effort.
+Profiles are local configuration only. Presets do not correspond to an app installation and do not create automation rules. New presets include editable return-link suggestions: Instagram `instagram://app`, TikTok `https://www.tiktok.com/`, YouTube `https://www.youtube.com/`, Reddit `https://www.reddit.com/`, and Snapchat `https://www.snapchat.com/`. YouTube's Universal Links are documented by Google; the other destinations are best-effort and may open a website or fail to route into the app. Older saved presets remain unchanged unless you tap **Use suggested return URL** in the profile editor. These URLs are only used after **Continue**.
 
 ## 2. Recommended automation on iOS 26 and later
 
@@ -54,6 +54,7 @@ The built-in verification action is also consumed by this fallback: while verifi
 2. Tap **Set Up Focus Session**, select the enabled distracting profiles that should count, and start a **Shortcuts** session.
 3. Every Open triggers on one matching open. Behavior Triggered triggers on three matching opens within five minutes. Both conditions share the 60-second cooldown.
 4. A **Continue** decision attempts the saved Return URL for that intervention. A **Go Back** decision stays in FocusSignal. The next app-open event during cooldown will not produce another intervention, preventing an immediate redirect loop.
+5. At the results screen, feedback is saved locally automatically when a response changes. For consented study sessions, each edit advances the existing upload revision and retries the Azure sync; the results screen displays the current upload status. Offline edits remain local and are retried when connected.
 
 Shortcuts does not provide a reliable source marker for an app-open event. Therefore, a return-URL opening caused by Continue can be indistinguishable from a separate user-opened app event. The cooldown prevents an immediate repeat intervention, but FocusSignal does not label the event's source.
 

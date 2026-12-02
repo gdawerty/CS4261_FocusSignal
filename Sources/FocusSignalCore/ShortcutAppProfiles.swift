@@ -15,6 +15,17 @@ public enum ShortcutAppPreset: String, CaseIterable, Codable, Identifiable, Send
         case .snapchat: "Snapchat"
         }
     }
+
+    /// Editable best-effort destination used after Continue; third-party app routing may vary.
+    public var suggestedReturnURL: String {
+        switch self {
+        case .instagram: "instagram://app"
+        case .tiktok: "https://www.tiktok.com/"
+        case .youtube: "https://www.youtube.com/"
+        case .reddit: "https://www.reddit.com/"
+        case .snapchat: "https://www.snapchat.com/"
+        }
+    }
 }
 
 public struct ShortcutAppProfile: Codable, Equatable, Identifiable, Sendable {
@@ -106,7 +117,8 @@ public struct ShortcutAppProfileCatalog: Codable, Equatable, Sendable {
     /// Add a preset with its stable, readable alias. The alias is never derived from its name.
     public mutating func addPreset(_ preset: ShortcutAppPreset) throws {
         guard profile(forAlias: preset.alias) == nil else { throw ShortcutAppProfileError.duplicatePreset }
-        profiles.append(ShortcutAppProfile(alias: preset.alias, displayName: preset.displayName, preset: preset))
+        profiles.append(ShortcutAppProfile(alias: preset.alias, displayName: preset.displayName,
+                                           returnURL: preset.suggestedReturnURL, preset: preset))
         selectedAliases.insert(preset.alias)
     }
 
